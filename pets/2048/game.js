@@ -44,7 +44,7 @@
   // ---- Saving: this device always, and the account when signed in ------------------------------
   const session = () => { try { return JSON.parse(localStorage.getItem('family-session')); } catch { return null; } };
   const who = () => { const s = session(); return s?.token && s.name === window.familyAccount.current?.name ? s.name : null; };
-  const empty = () => ({ best: 0, state: null, at: 0, synced: false });
+  const empty = () => ({ best: 0, state: null, at: 0, synced: false, unpaid: [] });
   let owner = null, save = empty(), ready = false, timer = 0, manager = null;
   const key = () => 'craft2048:' + (owner || 'guest');
   const read = () => { try { return { ...empty(), ...JSON.parse(localStorage.getItem(key())) }; } catch { return empty(); } };
@@ -59,8 +59,8 @@
     clearGameState() { save.state = null; write(); }
   }
 
-  async function call(body) {
-    const r = await fetch(URL_, {
+  async function call(body, path = '') {
+    const r = await fetch(URL_ + path, {
       method: body ? 'POST' : 'GET', credentials: 'omit', cache: 'no-store', keepalive: true, signal: AbortSignal.timeout(10000),
       headers: { 'X-Family-Session': session().token, ...(body ? { 'Content-Type': 'application/json' } : {}) },
       body: body && JSON.stringify(body),
@@ -70,7 +70,7 @@
   }
   // Take the account's copy.
   function adopt(remote) {
-    save = { best: Math.max(save.best, remote.best), state: remote.state, at: remote.at, synced: true };
+    save = { best: Math.max(save.best, remote.best), state: remote.state, at: remote.at, synced: true, unpaid: save.unpaid };
     write();
     redraw();
   }
@@ -90,9 +90,32 @@
       if (remote.at > save.at) adopt(remote); // played somewhere else since
       else if (remote.best > save.best) { save.best = remote.best; write(); redraw(); }
       note(save.at === sent ? 'Saved to your account.' : 'Saving…');
+      await pay(name);
     } catch (e) {
       note(e.status === 401 ? 'Sign in again to save to your account.' : 'Saved on this device. Your account will catch up.');
     }
+  }
+  // Finished games wait here until the server has seen them.
+  async function pay(name) {
+    while (owner === name && save.unpaid.length) {
+      const run = save.unpaid[0];
+      let text;
+      try {
+        const r = await call(run, '/finish');
+        if (!r.already) text = r.coins ? `+${r.coins} coins. ${r.paid} of ${r.limit} paid games today.` : r.paid >= r.limit ? `${r.limit} games already paid today.` : '';
+      } catch (e) {
+        if (![400, 403, 404].includes(e.status)) return; // try again with the next save
+        if (e.status !== 400) text = 'Coins need a pet. Set yours up in Family Pets first.';
+      }
+      if (owner !== name) return;
+      if (text) $('coins').textContent = text;
+      save.unpaid = save.unpaid.filter(g => g.seed !== run.seed);
+      write();
+    }
+  }
+  function finished(run) {
+    if (!owner || !run?.moves || save.unpaid.some(g => g.seed === run.seed)) return;
+    save.unpaid = [...save.unpaid, { ...run }].slice(-5);
   }
   const later = () => { clearTimeout(timer); if (owner) { note('Saving…'); timer = setTimeout(sync, 800); } };
 
@@ -151,12 +174,44 @@
   // Every change the player makes is stamped, then sent.
   function act(name, data) {
     if (!ready) return;
-    const before = JSON.stringify(save.state);
+    const before = JSON.stringify(save.state), was = manager.run && { ...manager.run };
     emit(name, data);
+    // A game ends when no moves are left, or when a new one is started over it.
+    if (name === 'restart') finished(was);
+    else if (manager.over) finished(manager.run);
     if (name === 'keepPlaying') manager.actuate();
     if (JSON.stringify(save.state) === before) return;
     save.at = Date.now(); write(); later();
   }
+  // The original picks new tiles with Math.random. Here they come from the game's seed, and the moves are
+  // kept, so the server can play the game again before paying for it. Keep in step with pets.js.
+  function chance(seed, n) {
+    let t = (seed + Math.imul(n + 1, 0x6D2B79F5)) >>> 0;
+    t = Math.imul(t ^ t >>> 15, t | 1);
+    t ^= t + Math.imul(t ^ t >>> 7, t | 61);
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  }
+  const { setup, move, serialize, addRandomTile } = GameManager.prototype;
+  Object.assign(GameManager.prototype, {
+    setup() {
+      const saved = this.storageManager.getGameState();
+      // A game saved before this has no seed, and pays nothing.
+      this.run = saved ? saved.run || null : { seed: crypto.getRandomValues(new Uint32Array(1))[0], moves: '' };
+      this.direction = null;
+      setup.call(this);
+    },
+    move(direction) { this.direction = direction; move.call(this, direction); this.direction = null; },
+    serialize() { return { ...serialize.call(this), ...(this.run && { run: { ...this.run } }) }; },
+    addRandomTile() {
+      if (!this.run) return addRandomTile.call(this);
+      if (!this.grid.cellsAvailable()) return;
+      let n;
+      if (this.direction === null) n = 16 - this.grid.availableCells().length;
+      else { this.run.moves += this.direction; n = this.run.moves.length + 1; }
+      const value = chance(this.run.seed, 2 * n) < 0.9 ? 2 : 4, free = this.grid.availableCells();
+      this.grid.insertTile(new Tile(free[Math.floor(chance(this.run.seed, 2 * n + 1) * free.length)], value));
+    },
+  });
   function redraw() { if (!manager) return; $('over').hidden = true; manager.setup(); }
 
   const board = $('board');

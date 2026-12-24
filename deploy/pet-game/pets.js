@@ -105,6 +105,47 @@ export function shopFor(species) {
   return { ...food, ...RULES.shop };
 }
 
+const cleanRun = run => Number.isInteger(run?.seed) && run.seed >= 0 && run.seed < 2 ** 32 && typeof run.moves === 'string' && /^[0-3]{0,20000}$/.test(run.moves)
+  ? { seed: run.seed, moves: run.moves } : undefined;
+
+// The page's tile spawns come from this, so a game can be played again here from its seed and moves.
+export function chance(seed, n) {
+  let t = (seed + Math.imul(n + 1, 0x6D2B79F5)) >>> 0;
+  t = Math.imul(t ^ t >>> 15, t | 1);
+  t ^= t + Math.imul(t ^ t >>> 7, t | 61);
+  return ((t ^ t >>> 14) >>> 0) / 4294967296;
+}
+
+// Plays a 2048 game again. Cells are [x][y] as in the page; null means a move the game would not have made.
+export function replay2048(seed, moves) {
+  const cells = [0, 1, 2, 3].map(() => [0, 0, 0, 0]);
+  let score = 0;
+  const spawn = n => {
+    const free = [];
+    cells.forEach((column, x) => column.forEach((v, y) => { if (!v) free.push([x, y]); }));
+    const [x, y] = free[Math.floor(chance(seed, 2 * n + 1) * free.length)];
+    cells[x][y] = chance(seed, 2 * n) < 0.9 ? 2 : 4;
+  };
+  spawn(0); spawn(1);
+  // For each direction, the j-th cell of line i, counting from the edge tiles move towards.
+  const at = [(i, j) => [i, j], (i, j) => [3 - j, i], (i, j) => [i, 3 - j], (i, j) => [j, i]];
+  for (let m = 0; m < moves.length; m++) {
+    let moved = false;
+    for (let i = 0; i < 4; i++) {
+      const spots = [0, 1, 2, 3].map(j => at[moves[m]](i, j));
+      const values = spots.map(([x, y]) => cells[x][y]).filter(Boolean), line = [];
+      for (let k = 0; k < values.length; k++) {
+        if (values[k] === values[k + 1]) { line.push(values[k] * 2); score += values[k] * 2; k++; }
+        else line.push(values[k]);
+      }
+      spots.forEach(([x, y], j) => { if (cells[x][y] !== (line[j] || 0)) moved = true; cells[x][y] = line[j] || 0; });
+    }
+    if (!moved) return null;
+    spawn(m + 2);
+  }
+  return { cells, score };
+}
+
 // A saved 2048 board, rebuilt from only the fields the game reads. Null means no game in progress.
 export function clean2048(state) {
   if (state === null) return null;
@@ -115,7 +156,10 @@ export function clean2048(state) {
     && Number.isInteger(state.score) && state.score >= 0 && state.score <= 5000000
     && [state.over, state.won, state.keepPlaying].every(v => typeof v === 'boolean');
   if (!good) return undefined;
+  const run = state.run == null ? null : cleanRun(state.run);
+  if (run === undefined) return undefined;
   return {
+    ...(run && { run }),
     grid: { size: 4, cells: cells.map(column => column.map(t => t && { position: { x: t.position.x, y: t.position.y }, value: t.value })) },
     score: state.score, over: state.over, won: state.won, keepPlaying: state.keepPlaying,
   };
@@ -429,7 +473,7 @@ export default function petsHub(router, { database }, options) {
     return row;
   }
 
-  // Craft 2048 saves, open to every signed-in family member. Scores come from the browser, so they pay nothing.
+  // Craft 2048 saves, open to every signed-in family member. The saved score and best come from the browser.
   const save2048 = row => ({ best: row?.best || 0, state: row ? json(row.state) : null, at: row ? Number(row.played_at) : 0 });
   const row2048 = user => database('family_pet_games').where({ user_id: user.id, game: '2048' }).first();
   router.get('/pets/game/2048', web(async (_req, res, user) => res.json(save2048(await row2048(user)))));
@@ -443,6 +487,26 @@ export default function petsHub(router, { database }, options) {
       state = CASE WHEN EXCLUDED.played_at >= g.played_at THEN EXCLUDED.state ELSE g.state END,
       played_at = GREATEST(g.played_at, EXCLUDED.played_at)`, [user.id, JSON.stringify(state), best, played]);
     res.json(save2048(await row2048(user)));
+  }));
+
+  // Coins are paid on the score this server gets by playing the moves again, never on one the browser states.
+  // shortcut: the browser picks the seed, so a script could still play for someone; the daily limit bounds it.
+  router.post('/pets/game/2048/finish', web(async (req, res, user) => {
+    const run = cleanRun(req.body);
+    if (!run) failure(400, 'That game could not be read.');
+    const game = replay2048(run.seed, run.moves);
+    if (!game) failure(400, 'That game does not add up.');
+    const { pointsPerCoin, paidPerDay } = RULES.game2048;
+    res.json(await mine(user, async (trx, pet) => {
+      const key = `2048:${run.seed}`, reason = `2048 ${dayOf(clock())}`;
+      const paid = Number((await trx('family_pet_ledger').where({ pet_id: pet.id, reason }).count('* as n').first()).n);
+      const done = { coins: 0, paid, limit: paidPerDay };
+      if (await trx('family_pet_ledger').where({ key }).first()) return { ...done, already: true };
+      const coins = Math.floor(game.score / pointsPerCoin);
+      if (!coins || paid >= paidPerDay) return done;
+      await ledger(trx, pet, coins, reason, key);
+      return { ...done, coins, paid: paid + 1 };
+    }));
   }));
 
   router.get('/pets/me', web(async (_req, res, user) => res.json(await state(user))));

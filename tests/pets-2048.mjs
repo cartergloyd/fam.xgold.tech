@@ -4,17 +4,18 @@ import {createServer} from 'node:http';
 import {readFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {chromium} from 'playwright';
-import {clean2048} from '../deploy/pet-game/pets.js';
+import {clean2048,replay2048} from '../deploy/pet-game/pets.js';
 // /pets/2048 against a mocked save API. Set PETS_SHOTS to a folder to keep screenshots.
 const root=new URL('../',import.meta.url).pathname;
 async function server(){const s=createServer(async(req,res)=>{try{let p=new URL(req.url,'http://local').pathname;if(p.endsWith('/'))p+='index.html';const f=resolve(root,'.'+p);if(!f.startsWith(root))throw Error();const b=await readFile(f);res.setHeader('Content-Type',f.endsWith('.js')?'text/javascript':f.endsWith('.css')?'text/css':'text/html');res.end(b);}catch{res.writeHead(404);res.end();}});await new Promise(r=>s.listen(0,'127.0.0.1',r));return s;}
 const board=(values,extra={})=>({grid:{size:4,cells:[0,1,2,3].map(x=>[0,1,2,3].map(y=>values(x,y)?{position:{x,y},value:values(x,y)}:null))},score:0,over:false,won:false,keepPlaying:false,...extra});
-async function open(browser,origin,{remote,width=1440,scheme='light',signed=true,posts=[]}={}){
+async function open(browser,origin,{remote,width=1440,scheme='light',signed=true,posts=[],claims=[]}={}){
  const context=await browser.newContext({viewport:{width,height:900},colorScheme:scheme,reducedMotion:'reduce',hasTouch:width<700});
  if(signed)await context.addInitScript(()=>{localStorage.setItem('destin-who',JSON.stringify({name:'Carter',email:'test@example.com'}));localStorage.setItem('family-session',JSON.stringify({name:'Carter',token:'t'}));});
  await context.route('https://fam-api.xgold.tech/**',route=>{
   const p=new URL(route.request().url()).pathname.replace('/family','');
   if(p==='/users')return route.fulfill({json:{users:[{id:'c',name:'Carter',registered:true}]}});
+  if(p==='/pets/game/2048/finish'){claims.push(route.request().postDataJSON());return route.fulfill({json:{coins:7,paid:1,limit:3}});}
   if(p!=='/pets/game/2048'||remote===undefined)return route.fulfill({status:404,json:{error:'Not mocked'}});
   if(route.request().method()==='POST'){const body=route.request().postDataJSON();posts.push(body);remote=body;}
   return route.fulfill({json:remote});
@@ -80,6 +81,24 @@ test('the classic skin drops the items, keeps the same board, and is remembered'
    await page.getByRole('button',{name:'Minecraft'}).click();await page.locator('.tile svg').first().waitFor();
    assert.equal(await page.locator('#ladder').isVisible(),true);assert.deepEqual(errors,[]);await context.close();
   }
+ }finally{await browser.close();s.close();}
+});
+test('a game played in the page replays to the same board on the server, and is claimed once',async()=>{
+ const s=await server(),browser=await chromium.launch(),origin=`http://127.0.0.1:${s.address().port}`;
+ try{
+  const claims=[],{page,errors,context}=await open(browser,origin,{remote:{best:0,state:null,at:0},claims});
+  await page.getByText('Saved to your account.').waitFor();
+  const saved=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('craft2048:Carter')).state);
+  for(let i=0;i<60;i++)await page.keyboard.press(['ArrowLeft','ArrowUp','ArrowRight','ArrowUp','ArrowLeft','ArrowDown'][(i*7+(i>>3))%6]);
+  const state=await saved(),game=replay2048(state.run.seed,state.run.moves);
+  assert.ok(state.run.moves.length>20);assert.equal(game.score,state.score);
+  assert.deepEqual(game.cells,state.grid.cells.map(c=>c.map(t=>t?t.value:0)));assert.deepEqual(clean2048(state),state);
+  await page.reload();await page.locator('.tile').first().waitFor();await page.getByText('Saved to your account.').waitFor();
+  assert.deepEqual((await saved()).run,state.run);
+  await page.locator('#new').click();
+  await page.getByText('+7 coins. 1 of 3 paid games today.').waitFor();
+  assert.deepEqual(claims,[state.run]);assert.notEqual((await saved()).run.seed,state.run.seed);
+  assert.deepEqual(errors,[]);await context.close();
  }finally{await browser.close();s.close();}
 });
 test('signed out, or against a server without saves, the game still plays and stays on the device',async()=>{

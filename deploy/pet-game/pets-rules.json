@@ -18,6 +18,7 @@
   "returnStatFloor": 50,
   "adultAfterCareDays": 7,
   "dailyCoins": 10,
+  "game2048": { "pointsPerCoin": 200, "paidPerDay": 3 },
   "coinsPerDiamond": 100,
   "feed": {
     "hunger": 25,

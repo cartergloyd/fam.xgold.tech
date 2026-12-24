@@ -1,6 +1,7 @@
 // The API against a real PostgreSQL: the whole life of a pet. Run with test.sh.
 import assert from 'node:assert/strict';
 import { app, database, SECRET, PLUGIN, RULES } from './harness.mjs';
+import { replay2048 } from './pets.js';
 import { issueSession } from './hub-session.js';
 
 let now = Date.parse('2027-01-10T18:00:00Z');
@@ -205,6 +206,21 @@ no(await play({ best: 1, state: board(3), at: now }), 400);
 no(await play({ best: -1, state: null, at: now }), 400);
 no(await call('GET', '/pets/game/2048', {}), 401);
 assert.equal(ok(await call('GET', '/pets/game/2048', web(carter))).at, 0);
+
+// Craft 2048 pays for the score the server replays: once a game, three games a day
+const playOut = seed => { let moves = ''; for (let i = 0; i < 4000; i++) { const d = [3, 0, 1, 2].find(d => replay2048(seed, moves + d)); if (d === undefined) break; moves += d; } return { seed, moves, score: replay2048(seed, moves).score }; };
+const finish = (g, u = carter) => call('POST', '/pets/game/2048/finish', web(u), { seed: g.seed, moves: g.moves });
+const games = [1, 2, 3, 4].map(playOut), per = RULES.game2048.pointsPerCoin;
+const coins2048 = (await me()).coins;
+assert.deepEqual(ok(await finish(games[0])), { coins: Math.floor(games[0].score / per), paid: 1, limit: 3 });
+assert.equal(ok(await finish(games[0])).already, true);
+assert.equal((await me()).coins, coins2048 + Math.floor(games[0].score / per));
+ok(await finish(games[1])); ok(await finish(games[2]));
+assert.deepEqual(ok(await finish(games[3])), { coins: 0, paid: 3, limit: 3 });
+later(24);
+assert.ok(ok(await finish(games[3])).coins > 0);
+no(await finish({ seed: 9, moves: '3'.repeat(500) }), 400);
+no(await finish(playOut(10), stranger), 403);
 
 // Unclaim
 ok(await call('POST', '/pets/server/unclaim', bot, { uuid }));
