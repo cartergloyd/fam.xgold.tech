@@ -8,6 +8,7 @@
   const calm = matchMedia('(prefers-reduced-motion: reduce)');
   let state = null, busy = false, seenCommand = null, timer = 0, built = '';
   // What is on the canvas: where the pet is, and any activity (bath or walk) taking over.
+  let acting = 0; // which behavior the pet on screen has started
   let ceiling = Number(localStorage.getItem('pets-ceiling')) || 5, turns = 0, spot = null, target = null, pause = 0, facing = 0, spots = [], mode = null, progress = 0, hearts = 0, center = null;
 
   // ---- Talking to the server ------------------------------------------------------------------
@@ -88,7 +89,14 @@
     if (next.status === 'waiting') return waiting(next);
     const { pet } = next;
     $('title').textContent = pet.name + '.';
-    $('lead').textContent = `Your ${pet.personality} ${pet.adult ? '' : 'baby '}${next.rules.species[pet.species].label.toLowerCase()}. ${mood(pet)}`;
+    // An older server sends no nature, behavior or bond; the page then shows what it always did.
+    const kind = `${pet.adult ? '' : 'baby '}${next.rules.species[pet.species].label.toLowerCase()}`;
+    $('lead').textContent = pet.nature
+      ? `Your ${pet.nature.primary} ${kind}, with a ${pet.nature.secondary} streak. ${mood(pet)}`
+      : `Your ${pet.personality} ${kind}. ${mood(pet)}`;
+    $('doing').textContent = pet.doing ? `${pet.name} ${pet.doing.line}.` : '';
+    $('pet').hidden = pet.friendship === undefined;
+    memories(pet);
     $('stage').setAttribute('aria-label', `${pet.name} the ${pet.species} in ${next.room ? 'the room you built' : 'a patch of grass'}. ${mood(pet)}`);
     stats(pet);
     notes(next);
@@ -103,7 +111,7 @@
       seenCommand = command.id;
     }
     const away = !!next.away;
-    for (const id of ['bathe', 'walk']) $(id).disabled = away || !!mode;
+    for (const id of ['bathe', 'walk', 'pet']) $(id).disabled = away || !!mode;
     $('play').disabled = away || !!mode || !next.barrel.some(i => next.rules.shop[i.id.slice(5)]?.kind === 'toy');
   }
 
@@ -120,7 +128,9 @@
   function stats(pet) {
     const list = $('stats');
     const rows = [['Food', pet.stats.hunger], ['Clean', pet.stats.hygiene], ['Happy', pet.stats.happiness], ['Energy', pet.stats.energy]];
-    if (!list.children.length) {
+    if (pet.friendship !== undefined) rows.push(['Bond', pet.friendship]);
+    if (list.children.length !== rows.length) {
+      list.replaceChildren();
       for (const [label] of rows) {
         const wrap = node('div'), dt = node('dt'), dd = node('dd'), meter = node('span', undefined, 'meter');
         dt.append(node('span', label), node('span'));
@@ -134,9 +144,16 @@
     rows.forEach(([, value], i) => {
       const wrap = list.children[i];
       wrap.querySelector('dt span:last-child').textContent = value;
-      wrap.querySelector('.meter').classList.toggle('low', value < 30);
+      wrap.querySelector('.meter').classList.toggle('low', i < 4 && value < 30); // a new bond is not a problem
       wrap.querySelector('i').style.width = value + '%';
     });
+  }
+
+  function memories(pet) {
+    const lines = [];
+    if (pet.usualFood) lines.push(`Eats ${words(pet.usualFood).toLowerCase()} most.`);
+    for (const m of [...(pet.milestones || [])].reverse()) lines.push(`${pet.name} ${m.text}.`);
+    $('memories').replaceChildren(...lines.map(line => node('li', line)));
   }
 
   function notes(next) {
@@ -217,6 +234,69 @@
     target = null;
   }
 
+  const faceTo = to => to.x > spot.x + 0.1 ? 3 : to.x < spot.x - 0.1 ? 1 : to.z > spot.z ? 0 : 2;
+  const middleOf = s => ({ x: s.x + 0.5, z: s.z + 0.5, y: s.y });
+  const any = list => list[Math.floor(Math.random() * list.length)];
+
+  // Where a behavior wants the pet, in this view of the room. Nowhere means stay put.
+  function destination(move) {
+    if (!spots.length) return null;
+    const near = [...spots].sort((a, b) => window.petDraw.depth(b, turns) - window.petDraw.depth(a, turns));
+    if (move === 'spot' || move === 'run') return middleOf(any(spots));
+    if (move === 'owner' || move === 'front') return middleOf(any(near.slice(0, 5))); // you are in front of the screen
+    if (move === 'retreat') return middleOf(any(near.slice(-5)));
+    if (move === 'corner') {
+      const far = s => Math.abs(s.x - 4) + Math.abs(s.z - 4);
+      return middleOf(any([...spots].sort((a, b) => far(b) - far(a)).slice(0, 4)));
+    }
+    if (move === 'bed') {
+      const beds = window.petDraw.find(state.room, b => b.name.endsWith('_bed'));
+      return beds.length ? middleOf(any(beds)) : null;
+    }
+    if (move === 'furniture') {
+      const things = window.petDraw.find(state.room, b => b.y > 0 && (b.small || b.h < 1));
+      if (!things.length) return null;
+      const thing = any(things), by = s => Math.hypot(s.x - thing.x, s.z - thing.z);
+      return middleOf([...spots].sort((a, b) => by(a) - by(b))[0]);
+    }
+    return null;
+  }
+
+  // Acts out what the server says the pet is doing. Reduced motion moves it there without the walk.
+  function follow(dt, doing) {
+    if (doing.until !== acting) {
+      acting = doing.until;
+      target = destination(doing.move);
+      if (doing.fx === 'hearts') hearts = 40;
+    }
+    if (!target && doing.move === 'run' && !calm.matches) target = destination('run');
+    if (!target) return;
+    if (calm.matches) { spot = target; target = null; return; }
+    facing = faceTo(target);
+    const dx = target.x - spot.x, dz = target.z - spot.z, left = Math.hypot(dx, dz), step = dt * (doing.move === 'run' ? 3.5 : 1.4);
+    if (left <= step) { spot = target; target = null; return; }
+    spot = { x: spot.x + dx / left * step, z: spot.z + dz / left * step, y: target.y };
+  }
+
+  // What the behavior looks like once there: how it sits or lies, and any movement or bits around it.
+  function acted(doing, time, extras) {
+    const still = !target, moving = !calm.matches;
+    const look = { squash: still && doing.pose === 'sleep' ? 0.55 : still && doing.pose === 'sit' ? 0.82 : 1, hop: 0, facing };
+    if (still && (doing.look || doing.move === 'owner')) look.facing = [0, 3, 2, 1].find(f => (f + turns) % 4 === 0);
+    if (!moving) return look;
+    if (doing.fx === 'hop') look.hop = Math.abs(Math.sin(time / 170)) * 0.35;
+    if (doing.fx === 'thump') look.hop = time % 900 < 120 ? 0.1 : 0;
+    if (doing.fx === 'spin' && still) look.facing = Math.floor(time / 260) % 4;
+    if (doing.fx === 'turn' && still) look.facing = Math.floor(time / 1800) % 4;
+    if (doing.fx === 'dig' && still) {
+      for (let i = 0; i < 6; i++) {
+        const t = (time / 500 + i / 6) % 1, a = i * 1.7;
+        extras.push([spot.x + Math.cos(a) * t * 0.9, spot.y + Math.sin(t * Math.PI) * 0.6, spot.z + Math.sin(a) * t * 0.9, 0.12, 0.12, 0.12, '#8a6a45']);
+      }
+    }
+    return look;
+  }
+
   // Walks to a neighbouring spot now and then. Reduced motion keeps the pet still.
   function wander(dt) {
     if (!target) {
@@ -269,11 +349,19 @@
       extras.push([spot.x - 0.75, spot.y, spot.z + 0.6, 1.5, 0.3, 0.15, '#c8d1da'], [spot.x + 0.6, spot.y, spot.z - 0.75, 0.15, 0.3, 1.5, '#c8d1da']);
       scene = { room: state.room, turns, ceiling, pet: { ...pet, scale: size, ...spot, facing }, extras };
     } else {
-      wander(dt);
-      const hop = pet.species === 'rabbit' && target && !calm.matches ? Math.abs(Math.sin(time / 110)) * 0.22 : 0;
-      scene = { room: state.room, turns, ceiling, pet: state.away ? null : { ...pet, scale: size, ...spot, y: spot.y + hop, facing } };
+      const doing = state.away ? null : pet.doing;
+      if (doing) follow(dt, doing); else wander(dt);
+      const look = doing ? acted(doing, time, extras) : { squash: 1, hop: 0, facing };
+      const hop = pet.species === 'rabbit' && target && !calm.matches ? Math.abs(Math.sin(time / 110)) * 0.22 : look.hop;
+      scene = { room: state.room, turns, ceiling, extras, pet: state.away ? null : { ...pet, scale: size, ...spot, y: spot.y + hop, facing: look.facing, squash: look.squash } };
     }
     center = window.petDraw.render($('stage'), scene);
+    if (!mode && center && pet.doing?.fx === 'sleep' && !state.away && !target) {
+      const ctx = $('stage').getContext('2d');
+      ctx.fillStyle = '#8e8e93';
+      ctx.font = '600 18px sans-serif';
+      ctx.fillText('z z', center.x + center.scale * 0.5, center.y - center.scale * 0.6 - (calm.matches ? 0 : (time / 120) % 10));
+    }
     if (hearts > 0 && center && !state.away) {
       const ctx = $('stage').getContext('2d');
       hearts -= dt * 20;
@@ -290,7 +378,7 @@
     mode = null; progress = 0; hearts = 40;
     $('scrub').hidden = true;
     $('stage').classList.remove('scrubbing');
-    for (const id of ['bathe', 'walk']) $(id).disabled = false;
+    for (const id of ['bathe', 'walk', 'pet']) $(id).disabled = false;
     $('walk-text').textContent = 'A walk lifts their mood and takes some energy.';
     say(text);
     built = '';
@@ -317,7 +405,8 @@
     mode = 'bath'; progress = 0; target = null;
     $('scrub').hidden = false; $('scrub').textContent = 'Scrub · 0%';
     $('stage').classList.add('scrubbing');
-    $('bathe').disabled = $('walk').disabled = $('play').disabled = true;
+    $('bathe').disabled = $('walk').disabled = $('play').disabled = $('pet').disabled = true;
+    $('doing').textContent = '';
     say(`Rub ${state.pet.name} to scrub, or press Scrub.`);
   });
   $('scrub').addEventListener('click', () => scrub(20));
@@ -341,6 +430,7 @@
   });
   const care = action => act('/pets/care', { action }, r => { say(r.message + (r.coins ? ` +${r.coins} coins` : '')); hearts = 40; });
   $('play').addEventListener('click', () => care('play'));
+  $('pet').addEventListener('click', () => care('pet'));
   $('walk').addEventListener('click', async () => {
     const result = await act('/pets/care', { action: 'walk' });
     if (!result) return;

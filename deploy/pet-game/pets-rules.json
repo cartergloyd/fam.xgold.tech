@@ -13,7 +13,6 @@
   "bathe": { "happiness": 5, "cleanAt": 90 },
   "walk": { "minEnergy": 20, "energy": -25, "happiness": 25, "hygiene": -10, "cooldownMinutes": 60 },
   "play": { "minEnergy": 10, "energy": -10, "happiness": 15, "cooldownMinutes": 30 },
-  "personalities": ["playful", "shy", "lazy", "curious"],
   "species": {
     "rabbit": { "label": "Rabbit", "favorite": "carrot", "foods": ["carrot", "golden_carrot", "dandelion"] },
     "cat": { "label": "Cat", "favorite": "salmon", "foods": ["salmon", "cod", "cooked_salmon", "cooked_cod"] },

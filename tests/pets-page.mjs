@@ -112,3 +112,20 @@ test('the room draws, fits every width in light and dark, and a runaway leaves i
   await page.locator('#stage-note',{hasText:'ran away'}).waitFor();assert.equal(await page.locator('#bathe').isDisabled(),true);
  }finally{await done();}
 });
+test('personality, behavior, bond and memories show, and an older server still works',async()=>{
+ const {browser,origin,done}=await launch();
+ try{
+  let v=await open(browser,origin,happy);await v.page.locator('#stats .meter').first().waitFor();
+  assert.equal(await v.page.locator('#pet').isVisible(),false);assert.equal(await v.page.locator('#stats > div').count(),4);await v.context.close();
+  for(const [move,pose,fx] of [['spot',null,'hop'],['run',null,null],['owner','sit','hearts'],['corner','sit',null],['retreat',null,'turn'],['bed','sleep','sleep'],['furniture',null,'dig'],['stay',null,'spin']]){
+   v=await open(browser,origin,()=>{const s=happy();s.pet={...s.pet,nature:{primary:'shy',secondary:'curious'},friendship:41,usualFood:'carrot',milestones:[{day:'2027-01-01',text:'came to live with you'}],doing:{id:'x',move,pose,fx,look:false,line:'is being tested',until:5}};return s;});
+   await v.page.locator('#doing',{hasText:'Clover is being tested.'}).waitFor();await v.page.waitForTimeout(150);
+   assert.match(await v.page.locator('#lead').textContent(),/shy rabbit, with a curious streak/);
+   assert.match(await v.page.locator('#memories').textContent(),/Eats carrot most\.Clover came to live with you\./);
+   assert.equal(await v.page.locator('#stats > div').count(),5);
+   if(move==='bed')await shot(v.page,'napping');
+   await v.page.click('#pet');await v.page.waitForTimeout(100);assert.deepEqual(v.calls[0],['/pets/care',{action:'pet'}]);
+   assert.deepEqual(v.errors,[],move);await v.context.close();
+  }
+ }finally{await done();}
+});

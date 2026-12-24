@@ -131,3 +131,9 @@ the `family-pets-<date>` copy in `backup-private` and restart Directus. The tabl
 ## Later
 
 Mini-games, more than one pet, visiting other people's rooms.
+
+## Personality and behavior
+
+`behavior.js` chooses what each pet does, from `behaviors.json`. It knows nothing about Minecraft or the web: both are sent the same behavior (`move`, `pose`, `fx`, `look`, `line`) and act it out. An empty hand pets your pet.
+
+`node simulate.mjs [species] [friendship]` prints how each personality spends its time.

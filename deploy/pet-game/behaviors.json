@@ -1,0 +1,60 @@
+{
+  "attributes": ["sociability", "attachment", "curiosity", "energy", "confidence", "playfulness", "trainability", "patience", "mischief", "comfort"],
+  "categories": ["owner", "play", "explore", "observe", "rest", "quirk"],
+  "secondaryShare": 0.3,
+  "variation": [5, 15],
+  "personalities": {
+    "affectionate": { "attributes": [85, 95, 45, 60, 65, 65, 80, 75, 20, 75], "weights": [35, 20, 15, 10, 10, 10] },
+    "curious": { "attributes": [55, 45, 95, 75, 70, 65, 55, 45, 55, 35], "weights": [12, 18, 40, 10, 10, 10] },
+    "playful": { "attributes": [85, 65, 65, 95, 75, 100, 65, 35, 55, 30], "weights": [15, 45, 15, 5, 10, 10] },
+    "shy": { "attributes": [25, 80, 55, 40, 15, 35, 65, 85, 10, 90], "weights": [12, 8, 10, 35, 25, 10] },
+    "lazy": { "attributes": [55, 60, 30, 20, 60, 30, 65, 95, 10, 100], "weights": [15, 10, 10, 5, 50, 10] },
+    "adventurous": { "attributes": [60, 55, 90, 95, 95, 75, 75, 50, 40, 20], "weights": [10, 20, 35, 5, 15, 15] },
+    "mischievous": { "attributes": [65, 50, 85, 85, 85, 90, 40, 20, 100, 30], "weights": [10, 25, 20, 5, 10, 30] },
+    "loyal": { "attributes": [55, 100, 55, 70, 80, 65, 95, 85, 15, 55], "weights": [40, 15, 15, 5, 15, 10] }
+  },
+  "friendship": {
+    "gain": { "pet": 0.25, "feed": 0.5, "bathe": 0.5, "play": 0.75, "walk": 0.75 },
+    "petHappiness": 3,
+    "milestones": { "20": "knows you now", "40": "comes to you on their own", "60": "seeks you out", "80": "shows how much they like you", "95": "is devoted to you" }
+  },
+  "reactionSeconds": 6,
+  "behaviors": [
+    { "id": "come_close", "category": "owner", "needs": ["owner"], "attribute": "attachment", "move": "owner", "look": true, "line": "comes over to you" },
+    { "id": "watch_you", "category": "owner", "needs": ["owner"], "attribute": "trainability", "move": "stay", "look": true, "pose": "sit", "line": "is watching you" },
+    { "id": "ask_for_pets", "category": "owner", "needs": ["owner"], "attribute": "sociability", "move": "owner", "look": true, "fx": "sound", "line": "wants to be petted", "cooldown": 180 },
+    { "id": "greet", "category": "owner", "needs": ["owner", "arrived"], "base": 6, "move": "owner", "look": true, "fx": "hop", "line": "is happy you're back", "cooldown": 600 },
+    { "id": "sit_with_you", "category": "owner", "needs": ["owner"], "friendship": 40, "attribute": "comfort", "move": "owner", "pose": "sit", "line": "settles down beside you", "seconds": [25, 45] },
+    { "id": "nuzzle", "category": "owner", "needs": ["owner"], "friendship": 60, "attribute": "sociability", "move": "owner", "look": true, "fx": "hearts", "line": "nuzzles you", "cooldown": 120 },
+    { "id": "wait_by_door", "category": "owner", "needs": ["alone"], "attribute": "attachment", "move": "front", "pose": "sit", "line": "is waiting for you", "cooldown": 90 },
+
+    { "id": "zoomies", "category": "play", "attribute": "energy", "move": "run", "line": "is racing around", "cooldown": 60 },
+    { "id": "toy", "category": "play", "needs": ["toy"], "base": 2, "attribute": "playfulness", "move": "spot", "fx": "hop", "line": "is playing with a toy" },
+    { "id": "bring_toy", "category": "play", "needs": ["toy", "owner"], "friendship": 40, "attribute": "attachment", "move": "owner", "look": true, "line": "brings you a toy", "cooldown": 180 },
+    { "id": "binky", "category": "play", "species": ["rabbit"], "attribute": "playfulness", "move": "spot", "fx": "hop", "line": "does an excited jump", "cooldown": 45 },
+    { "id": "pounce", "category": "play", "species": ["fox", "cat", "wolf"], "attribute": "playfulness", "move": "run", "fx": "hop", "line": "pounces at nothing" },
+
+    { "id": "wander", "category": "explore", "move": "spot", "line": "is looking around the room" },
+    { "id": "sniff", "category": "explore", "attribute": "curiosity", "move": "spot", "fx": "sound", "line": "is sniffing something new" },
+    { "id": "inspect", "category": "explore", "needs": ["furniture"], "attribute": "curiosity", "move": "furniture", "look": false, "line": "is inspecting the furniture", "cooldown": 90 },
+    { "id": "nibble", "category": "explore", "species": ["rabbit", "horse", "llama", "camel"], "move": "spot", "fx": "nibble", "line": "is nibbling around" },
+    { "id": "dig", "category": "explore", "species": ["rabbit", "fox", "wolf", "armadillo"], "attribute": "curiosity", "move": "stay", "fx": "dig", "line": "is digging", "cooldown": 120 },
+
+    { "id": "look_around", "category": "observe", "move": "stay", "fx": "turn", "line": "is keeping watch" },
+    { "id": "ears_up", "category": "observe", "species": ["rabbit"], "move": "stay", "fx": "turn", "line": "has both ears up" },
+    { "id": "thump", "category": "observe", "species": ["rabbit"], "move": "stay", "fx": "thump", "line": "thumps a hind foot", "cooldown": 120 },
+    { "id": "hide", "category": "observe", "attribute": "confidence", "invert": true, "base": 2, "move": "corner", "pose": "sit", "line": "is hiding in a corner", "seconds": [20, 40] },
+    { "id": "back_away", "category": "observe", "needs": ["stranger"], "attribute": "confidence", "invert": true, "base": 3, "move": "retreat", "look": true, "line": "backs away from the visitor" },
+    { "id": "peek", "category": "observe", "needs": ["owner"], "attribute": "confidence", "invert": true, "move": "retreat", "look": true, "line": "peeks at you from a distance" },
+
+    { "id": "sit", "category": "rest", "move": "stay", "pose": "sit", "line": "is sitting quietly" },
+    { "id": "nap", "category": "rest", "attribute": "comfort", "move": "stay", "pose": "sleep", "fx": "sleep", "line": "is taking a nap", "seconds": [45, 90], "cooldown": 240 },
+    { "id": "bed", "category": "rest", "needs": ["bed"], "base": 3, "attribute": "comfort", "move": "bed", "pose": "sleep", "fx": "sleep", "line": "is curled up on the bed", "seconds": [45, 90], "cooldown": 180 },
+    { "id": "sprawl", "category": "rest", "species": ["rabbit"], "friendship": 20, "attribute": "comfort", "move": "stay", "pose": "sleep", "line": "has flopped over, relaxed", "seconds": [25, 45] },
+
+    { "id": "groom", "category": "quirk", "move": "stay", "pose": "sit", "fx": "groom", "line": "is grooming" },
+    { "id": "spin", "category": "quirk", "attribute": "playfulness", "move": "stay", "fx": "spin", "line": "is turning in circles", "cooldown": 90 },
+    { "id": "stare", "category": "quirk", "move": "corner", "line": "is staring at the wall", "cooldown": 180 },
+    { "id": "interrupt", "category": "quirk", "needs": ["owner"], "attribute": "mischief", "base": 2, "move": "owner", "fx": "hop", "line": "gets right in your way", "cooldown": 180 }
+  ]
+}

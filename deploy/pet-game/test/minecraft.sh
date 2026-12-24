@@ -94,6 +94,15 @@ until_log "one pet appears, by name" 'execute if entity @e[type=minecraft:rabbit
 until_log "it keeps its colour" 'data get entity @e[type=minecraft:rabbit,limit=1] RabbitType' 'entity data: 1$'
 cmd "damage @e[type=minecraft:rabbit,limit=1] 100"
 until_log "the pet can't be hurt" 'execute if entity @e[type=minecraft:rabbit]' 'Test passed\. Count: 1$'
+until_sql "it has a personality and is doing something" "SELECT (traits->>'primary' IS NOT NULL)||' '||(behavior->>'line' IS NOT NULL) FROM family_pets" "true true"
+# Holds one behavior for ten minutes, so what the mob does with it can be checked.
+behave() { echo "UPDATE family_pets SET behavior=jsonb_build_object('id','test','move','$1','pose',$2,'fx','$3','look',false,'line','is being tested','until',(extract(epoch from now())*1000)::bigint+600000);" | sql; }
+behave corner null hop
+sleep 6
+until_log "sent to a corner, it leaves the middle" 'execute positioned 0 -59 0 unless entity @e[type=minecraft:rabbit,distance=..3]' 'Test passed'
+curl -s -X POST "http://127.0.0.1:$port/family/pets/server/care" -H 'X-Pets-Secret: test-plugin-secret' -d "{\"uuid\":\"$uuid\",\"action\":\"pet\"}" >/dev/null
+until_sql "petting builds friendship" "SELECT friendship>0 FROM family_pets" "t"
+
 echo "UPDATE family_pets SET hunger=40, stats_at=now();" | sql
 
 queue() { echo "INSERT INTO family_pet_commands(pet_id,type,args) SELECT id,'$1','$2' FROM family_pets;" | sql; }
@@ -145,5 +154,14 @@ for kind in frog camel armadillo; do
   sleep 6
   until_log "...and stays in the space" "execute positioned 0 -59 0 if entity @e[type=minecraft:$kind,distance=..9]" 'Test passed\. Count: 1$'
 done
+# A sitting behavior really sits an animal that can.
+echo "UPDATE family_pets SET species=NULL, name=NULL, variant=NULL, behavior=NULL;" | sql
+cmd kill @e[type=minecraft:armadillo]
+sleep 5
+cmd summon minecraft:wolf 1 -59 1 '{CustomName:"Kind"}'
+until_sql "a wolf can be the pet" "SELECT species FROM family_pets" "wolf"
+behave stay "'sit'" none
+sleep 8
+until_log "...and sits when it wants to" 'data get entity @e[type=minecraft:wolf,limit=1] Sitting' 'entity data: 1b$'
 echo "failures: $fails"
 exit $((fails > 0))

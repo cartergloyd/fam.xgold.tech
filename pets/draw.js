@@ -175,7 +175,7 @@
       const facing = ((pet.facing || 0) + turns) % 4;
       const parts = [...coated(pet.species, pet.variant, model.boxes), ...accessory(pet.accessory, model)]
         .map(part => rotate(part, facing, 0, 0))
-        .map(([x, y, z, w, h, d, c]) => [px + x * size, pet.y + y * size, pz + z * size, w * size, h * size, d * size, c])
+        .map(([x, y, z, w, h, d, c]) => [px + x * size, pet.y + y * size * (pet.squash || 1), pz + z * size, w * size, h * size * (pet.squash || 1), d * size, c])
         .sort((a, b) => (a[0] + a[3] / 2 + a[2] + a[5] / 2 + a[1] + a[4] / 2) - (b[0] + b[3] / 2 + b[2] + b[5] / 2 + b[1] + b[4] / 2));
       things.push({ boxes: parts, key: px + pz + 0.01, y: Math.floor(pet.y), alpha: 1 });
     }
@@ -191,5 +191,14 @@
     return { x: ox + (sx - sz) * scale, y: oy + (sx + sz) * scale / 2 - (pet ? pet.y + 0.5 : 1) * scale, scale };
   }
 
-  window.petDraw = { render, walkable };
+  /** How near the viewer a spot is, for the current turn of the room. */
+  function depth(spot, turns) {
+    const [x, , z] = rotate([spot.x + 0.5, 0, spot.z + 0.5, 0, 0, 0, ''], turns, SIZE / 2, SIZE / 2);
+    return x + z;
+  }
+
+  /** The top of every block whose name passes the test, e.g. a bed to curl up on. */
+  const find = (room, test) => blocks(room).filter(b => b.name && test(b)).map(b => ({ x: b.x, z: b.z, y: b.y + b.h }));
+
+  window.petDraw = { render, walkable, depth, find };
 })();

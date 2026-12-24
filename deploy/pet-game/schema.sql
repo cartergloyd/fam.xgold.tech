@@ -31,6 +31,11 @@ ALTER TABLE family_pets ALTER COLUMN name DROP NOT NULL;
 ALTER TABLE family_pets ALTER COLUMN personality DROP NOT NULL;
 ALTER TABLE family_pets DROP CONSTRAINT IF EXISTS family_pets_name_check;
 ALTER TABLE family_pets ADD CONSTRAINT family_pets_name_check CHECK(length(name) BETWEEN 1 AND 50);
+-- Personality, bond, what it is doing and what it remembers. See behavior.js.
+ALTER TABLE family_pets ADD COLUMN IF NOT EXISTS traits jsonb;
+ALTER TABLE family_pets ADD COLUMN IF NOT EXISTS friendship real NOT NULL DEFAULT 0;
+ALTER TABLE family_pets ADD COLUMN IF NOT EXISTS behavior jsonb;
+ALTER TABLE family_pets ADD COLUMN IF NOT EXISTS memory jsonb;
 -- One barrel action at a time per pet, so coins and food can't be spent twice.
 CREATE UNIQUE INDEX IF NOT EXISTS family_pet_commands_pending ON family_pet_commands(pet_id) WHERE status='pending';
 ALTER TABLE family_pets OWNER TO fam;

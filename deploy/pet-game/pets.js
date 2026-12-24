@@ -2,6 +2,7 @@
 // /pets/* is for the signed-in website, /pets/server/* for the FamilyPets Minecraft plugin (shared secret).
 import { existsSync, readFileSync } from 'node:fs';
 import { randomInt, timingSafeEqual } from 'node:crypto';
+import { BRAIN, befriend, choose, emotion, reaction, rollTraits } from './behavior.js';
 
 export const RULES = JSON.parse(readFileSync(new URL('./pets-rules.json', import.meta.url)));
 const ORIGIN = 'https://fam.xgold.tech';
@@ -26,7 +27,7 @@ export function statsAt(pet, now) {
 export const dayOf = now => new Intl.DateTimeFormat('en-CA', { timeZone: RULES.timezone }).format(new Date(now));
 
 // What one act of care does. Returns the columns to change and a line to show, or throws why not.
-export function care(pet, action, now, food) {
+export function care(pet, action, now, food, worth = 1) {
   if (pet.away_since) failure(409, `${pet.name} ran away. Find them in Minecraft first.`);
   const s = statsAt(pet, now), patch = {};
   let message;
@@ -51,6 +52,9 @@ export function care(pet, action, now, food) {
     s.energy += rule.energy; s.happiness += rule.happiness; s.hygiene += rule.hygiene || 0;
     patch[column] = new Date(now);
     message = action === 'walk' ? `${pet.name} had a great walk.` : `${pet.name} had fun playing.`;
+  } else if (action === 'pet') {
+    s.happiness += BRAIN.friendship.petHappiness * worth;
+    message = worth < 0.2 ? `${pet.name} has had plenty of fuss for now.` : `${pet.name} enjoyed that.`;
   } else failure(400, 'Unknown action.');
   for (const key of Object.keys(s)) patch[key] = clamp(s[key]);
   Object.assign(patch, { stats_at: new Date(now), last_care_at: new Date(now) });
@@ -104,9 +108,16 @@ export default function petsHub(router, { database }, options) {
   }
 
   async function applyCare(trx, pet, action, food) {
-    const now = clock(), { patch, message } = care(pet, action, now, food), today = dayOf(now);
+    const now = clock(), today = dayOf(now);
+    const bond = befriend(pet.friendship, json(pet.memory), action, today, food);
+    const { patch, message } = care(pet, action, now, food, bond.worth);
+    Object.assign(patch, {
+      friendship: bond.friendship, memory: JSON.stringify(bond.memory),
+      behavior: JSON.stringify({ ...reaction(action, now), recent: json(pet.behavior)?.recent || {} }),
+    });
     let coins = 0;
-    if (pet.care_day !== today) {
+    // Petting is free and instant, so it does not count as the day's care.
+    if (action !== 'pet' && pet.care_day !== today) {
       patch.care_day = today; patch.care_days = pet.care_days + 1;
       coins = RULES.dailyCoins;
       await ledger(trx, pet, coins, 'daily care', `daily:${pet.id}:${today}`);
@@ -115,9 +126,61 @@ export default function petsHub(router, { database }, options) {
     return { message, coins };
   }
 
-  const view = pet => {
-    const stats = statsAt(pet, clock());
+  // Who is around, from the plugin's polls and from the website being open.
+  const presence = new Map();
+  const seen = id => presence.get(id) || presence.set(id, {}).get(id);
+  function context(pet) {
+    const now = clock(), p = seen(pet.id), room = json(pet.room), blocks = new Set((room?.cells || []).map(c => room.palette[c - 1]?.n));
+    const owner = now - (p.near || -Infinity) < 6000 || now - (p.web || -Infinity) < 20000;
     return {
+      owner, arrived: owner && now - (p.since || -Infinity) < 20000, stranger: now - (p.stranger || -Infinity) < 6000,
+      toy: (json(pet.barrel) || []).some(i => RULES.shop[i.id.slice(5)]?.kind === 'toy'),
+      bed: [...blocks].some(n => n?.endsWith('_bed')),
+      furniture: (room?.palette || []).some(b => blocks.has(b.n) && (b.s || b.h < 1 || b.n.endsWith('_bed'))),
+    };
+  }
+  function arrive(id, key) {
+    const now = clock(), p = seen(id);
+    // A return counts after a minute away.
+    if (!(now - Math.max(p.near || 0, p.web || 0) < 60000)) p.since = now;
+    p[key] = now;
+  }
+
+  // Gives a pet its personality if it has none, and picks its next behavior when the last one is over.
+  async function think(db, pet) {
+    if (!pet.species) return pet;
+    if (!pet.traits) {
+      const traits = rollTraits(undefined, pet.personality);
+      await db('family_pets').where({ id: pet.id }).whereNull('traits').update({ traits: JSON.stringify(traits), personality: traits.primary });
+      pet = await db('family_pets').where({ id: pet.id }).select('*').first().then(row => ({ ...pet, ...row }));
+    }
+    if (!pet.world || pet.away_since) return pet;
+    const now = clock(), old = json(pet.behavior);
+    if (old && old.until > now) return pet;
+    const next = choose({
+      species: pet.species, traits: json(pet.traits), friendship: pet.friendship, stats: statsAt(pet, now),
+      memory: json(pet.memory), recent: old?.recent, last: old?.id,
+    }, context(pet), now);
+    const behavior = { ...next, recent: { ...old?.recent, [next.id]: now } };
+    // Only if nobody else has chosen in the meantime.
+    const changed = await db('family_pets').where({ id: pet.id }).whereRaw("coalesce(behavior->>'until', '0') = ?", [String(old?.until || 0)]).update({ behavior: JSON.stringify(behavior) });
+    if (changed) return { ...pet, behavior };
+    return { ...pet, behavior: (await db('family_pets').where({ id: pet.id }).first()).behavior };
+  }
+
+  const view = pet => {
+    const stats = statsAt(pet, clock()), traits = json(pet.traits), memory = json(pet.memory), behavior = json(pet.behavior);
+    const food = Object.entries(memory?.foods || {}).sort((a, b) => b[1] - a[1])[0];
+    let doing = null;
+    if (behavior && !pet.away_since) {
+      const { recent, ...rest } = behavior;
+      doing = rest;
+    }
+    return {
+      friendship: Math.floor(pet.friendship || 0), doing,
+      nature: traits ? { primary: traits.primary, secondary: traits.secondary } : null,
+      feeling: traits ? emotion(stats, context(pet), traits) : null,
+      usualFood: food && food[1] >= 3 ? food[0] : null, milestones: (memory?.milestones || []).slice(-5),
       id: pet.id, name: pet.name, species: pet.species, variant: pet.variant, personality: pet.personality, accessory: pet.accessory,
       adult: pet.care_days >= RULES.adultAfterCareDays, careDays: pet.care_days,
       stats: Object.fromEntries(Object.entries(stats).map(([k, v]) => [k, Math.round(v)])),
@@ -132,7 +195,8 @@ export default function petsHub(router, { database }, options) {
     const space = p => ({ home: p.world ? { world: p.world, x: p.x, y: p.y, z: p.z } : null, room: p.room ? json(p.room) : null, barrel: json(p.barrel) || [] });
     // No barrel placed yet, or a space waiting for its animal.
     if (!pet?.species) return pet?.world ? { status: 'waiting', ...base, ...space(pet) } : { status: 'new', ...base };
-    pet = await settle(database, pet);
+    arrive(pet.id, 'web');
+    pet = await think(database, await settle(database, pet));
     const command = await database('family_pet_commands').where({ pet_id: pet.id }).orderBy('date_created', 'desc').select('id', 'type', 'status', 'message').first();
     const round = v => Math.round(v / 25) * 25;
     return {
@@ -187,7 +251,7 @@ export default function petsHub(router, { database }, options) {
 
   router.post('/pets/care', web(async (req, res, user) => {
     const action = req.body?.action;
-    if (!['bathe', 'walk', 'play'].includes(action)) failure(400, 'Unknown action.');
+    if (!['bathe', 'walk', 'play', 'pet'].includes(action)) failure(400, 'Unknown action.');
     const done = await mine(user, async (trx, pet) => {
       if (action === 'play' && !(json(pet.barrel) || []).some(i => RULES.shop[i.id.slice(5)]?.kind === 'toy')) failure(409, `Put a toy in ${pet.name}'s barrel first.`);
       return applyCare(trx, pet, action);
@@ -249,13 +313,17 @@ export default function petsHub(router, { database }, options) {
     return settle(trx, pet);
   };
 
-  router.get('/pets/server/state', plugin(async (_req, res) => {
+  router.get('/pets/server/state', plugin(async (req, res) => {
     polled = clock();
+    // The plugin says whose owner is beside the space, and where someone else is.
+    for (const [key, list] of [['near', req.query?.near], ['stranger', req.query?.strangers]]) {
+      for (const id of String(list || '').split(',').filter(Boolean).slice(0, 50)) key === 'near' ? arrive(id, key) : seen(id).stranger = clock();
+    }
     const rows = await database('family_pets').join('family_users', 'family_users.id', 'family_pets.user_id')
       .select('family_pets.*', 'family_users.mc_java_uuid', 'family_users.mc_bedrock_uuid');
     const pets = [];
     for (const row of rows) {
-      const pet = await settle(database, row);
+      const pet = await think(database, await settle(database, row));
       pets.push({
         ...view(pet), owners: [row.mc_java_uuid, row.mc_bedrock_uuid].filter(Boolean),
         foods: RULES.species[pet.species]?.foods || [], favorite: RULES.species[pet.species]?.favorite || '',
@@ -278,7 +346,7 @@ export default function petsHub(router, { database }, options) {
       if (pet?.away_since) failure(409, `Bring ${pet.name} home first.`);
       const others = await trx('family_pets').where({ world });
       if (others.some(o => o.user_id !== user.id && Math.abs(o.x - x) < 9 && Math.abs(o.z - z) < 9 && Math.abs(o.y - y) < 7)) failure(409, 'That overlaps another pet space. Move a little further away.');
-      const patch = { world, x, y, z, room: null, barrel: JSON.stringify([]) };
+      const patch = { world, x, y, z, room: null, barrel: JSON.stringify([]), behavior: null };
       if (!pet) {
         [pet] = await trx('family_pets').insert({ user_id: user.id, ...patch, hunger: 70, hygiene: 70, happiness: 70, energy: 100, stats_at: now, last_care_at: now }).returning('*');
       } else {
@@ -302,8 +370,10 @@ export default function petsHub(router, { database }, options) {
       const pet = await trx('family_pets').where({ user_id: user.id }).forUpdate().first();
       if (!pet?.world) failure(409, 'Place your !pet barrel first.');
       if (pet.species) failure(409, `You already have ${pet.name}.`);
+      const traits = rollTraits();
       await trx('family_pets').where({ id: pet.id }).update({
-        species, name: petName, variant: variant || null, personality: RULES.personalities[randomInt(RULES.personalities.length)],
+        species, name: petName, variant: variant || null, personality: traits.primary, traits: JSON.stringify(traits),
+        friendship: 0, behavior: null, memory: JSON.stringify({ milestones: [{ day: dayOf(clock()), text: 'came to live with you' }] }),
         hunger: 70, hygiene: 70, happiness: 70, energy: 100, stats_at: now, last_care_at: now,
         care_days: adult ? RULES.adultAfterCareDays : 0, // a grown animal stays grown
       });
@@ -336,7 +406,7 @@ export default function petsHub(router, { database }, options) {
 
   router.post('/pets/server/care', plugin(async (req, res) => {
     const { uuid, action, food } = req.body || {};
-    if (!['feed', 'bathe', 'play'].includes(action)) failure(400, 'Unknown action.');
+    if (!['feed', 'bathe', 'play', 'pet'].includes(action)) failure(400, 'Unknown action.');
     res.json(await database.transaction(async trx => applyCare(trx, await playersPet(trx, uuid), action, food)));
   }));
 

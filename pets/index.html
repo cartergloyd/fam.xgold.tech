@@ -4,9 +4,9 @@
 <title>Family Pets</title>
 <meta name="description" content="Look after your pet on the family Minecraft server, from the browser.">
 <meta name="robots" content="noindex">
-<link rel="stylesheet" href="/tokens.css"><link rel="stylesheet" href="/ribbon.css?v=6"><link rel="stylesheet" href="/family-account.css?v=3"><link rel="stylesheet" href="/pets/page.css?v=3">
+<link rel="stylesheet" href="/tokens.css"><link rel="stylesheet" href="/ribbon.css?v=6"><link rel="stylesheet" href="/family-account.css?v=3"><link rel="stylesheet" href="/pets/page.css?v=4">
 <script src="/family-directory.js?v=3"></script><script src="/profile-match.js?v=1"></script><script src="/family-account.js?v=3"></script><script src="/ribbon.js?v=7" defer></script>
-<script src="/pets/draw.js?v=3" defer></script><script src="/pets/page.js?v=3" defer></script>
+<script src="/pets/draw.js?v=4" defer></script><script src="/pets/page.js?v=4" defer></script>
 </head><body>
 <family-ribbon></family-ribbon>
 <main>
@@ -37,6 +37,7 @@
 <p id="stage-note" class="stage-note" hidden></p>
 <button type="button" id="turn" class="round" aria-label="Turn the room"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.6-5.9M18 2.5v4h-4" /></svg></button>
 </section>
+<div class="doing"><p id="doing"></p><button type="button" id="pet" class="button secondary" hidden>Pet</button></div>
 <label class="ceiling">Ceiling <input id="ceiling" type="range" min="1" max="5" step="1" value="5"></label>
 <p id="barrel-line" class="fine"></p>
 <div id="care">
@@ -54,6 +55,7 @@
 <p class="fine">Choose a food, or drag it onto the room.</p>
 <div class="pair"><button type="button" id="bathe" class="button">Bathe</button><button type="button" id="play" class="button secondary">Play</button></div>
 <button type="button" id="scrub" class="button" hidden>Scrub</button>
+<ul id="memories" class="memories"></ul>
 </section>
 
 <section id="panel-walk" role="tabpanel" aria-labelledby="tab-walk" hidden>

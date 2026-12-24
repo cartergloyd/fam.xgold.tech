@@ -32,6 +32,7 @@ import org.bukkit.entity.Mob;
 import org.bukkit.entity.Parrot;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.Rabbit;
+import org.bukkit.entity.Sittable;
 import org.bukkit.entity.Wolf;
 import org.bukkit.event.Cancellable;
 import org.bukkit.event.EventHandler;
@@ -68,6 +69,9 @@ import org.bukkit.persistence.PersistentDataContainer;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.util.BoundingBox;
+import org.bukkit.Particle;
+import org.bukkit.Sound;
+import org.bukkit.util.Vector;
 
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -76,6 +80,7 @@ import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -113,6 +118,7 @@ public final class FamilyPets extends JavaPlugin implements Listener {
     private Map<String, JsonObject> pets = new HashMap<>();
     private final Map<String, Mob> mobs = new HashMap<>();
     private final Map<String, Boolean> mobAway = new HashMap<>();
+    private final Map<String, Long> acting = new HashMap<>(); // which behavior each mob has started
     private final Map<String, String> sentRooms = new HashMap<>();
     private final Set<String> running = new HashSet<>();
     private final Set<String> caring = new HashSet<>();
@@ -169,7 +175,7 @@ public final class FamilyPets extends JavaPlugin implements Listener {
         ticks++;
         if (!polling) {
             polling = true;
-            api("/pets/server/state", null, (ok, json) -> {
+            api("/pets/server/state" + presence(), null, (ok, json) -> {
                 polling = false;
                 if (ok != reachable) {
                     reachable = ok;
@@ -192,6 +198,7 @@ public final class FamilyPets extends JavaPlugin implements Listener {
         pets = next;
         mobs.keySet().stream().filter(id -> !pets.containsKey(id)).toList().forEach(this::removeMob);
         pets.values().forEach(this::showMob);
+        pets.values().forEach(this::act);
         for (JsonElement element : state.getAsJsonArray("commands")) run(element.getAsJsonObject());
     }
 
@@ -199,6 +206,7 @@ public final class FamilyPets extends JavaPlugin implements Listener {
 
     private void removeMob(String id) {
         Mob mob = mobs.remove(id);
+        acting.remove(id);
         if (mob != null) mob.remove();
     }
 
@@ -271,8 +279,7 @@ public final class FamilyPets extends JavaPlugin implements Listener {
                 && feet.getRelative(0, 1, 0).isPassable() && !feet.getRelative(0, 1, 0).isLiquid();
     }
 
-    /** A random standable place inside the space, or the middle of its floor when there is none. */
-    private Location roomSpot(Block barrel) {
+    private static List<Block> spots(Block barrel) {
         List<Block> spots = new ArrayList<>();
         for (int dx = -RADIUS; dx <= RADIUS; dx++) {
             for (int dz = -RADIUS; dz <= RADIUS; dz++) {
@@ -285,8 +292,24 @@ public final class FamilyPets extends JavaPlugin implements Listener {
                 }
             }
         }
+        return spots;
+    }
+
+    private static Location middle(Block block) {
+        return block.getLocation().add(0.5, 0, 0.5);
+    }
+
+    /** A random standable place inside the space, or the middle of its floor when there is none. */
+    private Location roomSpot(Block barrel) {
+        List<Block> spots = spots(barrel);
         Block spot = spots.isEmpty() ? barrel.getRelative(0, FLOOR + 1, 0) : spots.get(ThreadLocalRandom.current().nextInt(spots.size()));
-        return spot.getLocation().add(0.5, 0, 0.5);
+        return middle(spot);
+    }
+
+    /** The standable place closest to somewhere, or with away set, the one furthest from it. */
+    private Location spotBy(Block barrel, Location target, boolean away) {
+        Comparator<Location> distance = Comparator.comparingDouble(spot -> spot.distanceSquared(target));
+        return spots(barrel).stream().map(FamilyPets::middle).min(away ? distance.reversed() : distance).orElseGet(() -> roomSpot(barrel));
     }
 
     /** Where a runaway waits: dry ground at or near the chosen column. Searched from the top, except under the Nether's roof. */
@@ -309,9 +332,126 @@ public final class FamilyPets extends JavaPlugin implements Listener {
 
     private void wander(String id, Mob mob) {
         JsonObject pet = pets.get(id);
-        if (pet == null || away(pet) || !mob.isValid() || ThreadLocalRandom.current().nextBoolean()) return;
+        // Only for a server that does not choose behaviors yet.
+        if (pet == null || away(pet) || doing(pet) != null || !mob.isValid() || ThreadLocalRandom.current().nextBoolean()) return;
         Block home = home(pet);
         if (home != null) mob.getPathfinder().moveTo(roomSpot(home), 1.0);
+    }
+
+    // ---- What it is doing ----------------------------------------------------------------------
+    // The API chooses; this acts it out with what a vanilla mob can do.
+
+    private static JsonObject doing(JsonObject pet) {
+        return pet.has("doing") && !pet.get("doing").isJsonNull() ? pet.getAsJsonObject("doing") : null;
+    }
+
+    private static Location centre(Block barrel) {
+        return barrel.getLocation().add(0.5, FLOOR + 2, 0.5);
+    }
+
+    /** Whose owner is beside their space, and where somebody else is, for the next poll. */
+    private String presence() {
+        List<String> near = new ArrayList<>(), strangers = new ArrayList<>();
+        pets.forEach((id, pet) -> {
+            Block barrel = home(pet);
+            if (barrel == null || text(pet, "species").isEmpty()) return;
+            Location centre = centre(barrel);
+            for (Player player : barrel.getWorld().getPlayers()) {
+                if (player.getLocation().distanceSquared(centre) > 12 * 12) continue;
+                List<String> list = owns(pet, player.getUniqueId()) ? near : strangers;
+                if (!list.contains(id)) list.add(id);
+            }
+        });
+        return "?near=" + String.join(",", near) + "&strangers=" + String.join(",", strangers);
+    }
+
+    private Player nearest(Block barrel, JsonObject owned) {
+        Location centre = centre(barrel);
+        return barrel.getWorld().getPlayers().stream()
+                .filter(player -> player.getLocation().distanceSquared(centre) <= 16 * 16 && (owned == null || owns(owned, player.getUniqueId())))
+                .min(Comparator.comparingDouble(player -> player.getLocation().distanceSquared(centre))).orElse(null);
+    }
+
+    private Location furniture(Block barrel, boolean bedOnly) {
+        List<Block> found = new ArrayList<>();
+        for (int dx = -RADIUS; dx <= RADIUS; dx++) {
+            for (int dz = -RADIUS; dz <= RADIUS; dz++) {
+                for (int dy = FLOOR + 1; dy <= FLOOR + 3; dy++) {
+                    Block block = barrel.getRelative(dx, dy, dz);
+                    boolean bed = block.getType().getKey().getKey().endsWith("_bed");
+                    if (bed || !bedOnly && !block.getType().isAir() && !block.getType().isOccluding()) found.add(block);
+                }
+            }
+        }
+        if (found.isEmpty()) return roomSpot(barrel);
+        Block block = found.get(ThreadLocalRandom.current().nextInt(found.size()));
+        return bedOnly ? block.getLocation().add(0.5, 0.6, 0.5) : spotBy(barrel, middle(block), false);
+    }
+
+    private static void pose(Mob mob, String pose) {
+        boolean down = !pose.isEmpty(), asleep = pose.equals("sleep");
+        if (mob instanceof Sittable sitter) sitter.setSitting(down);
+        if (mob instanceof Fox fox) fox.setSleeping(asleep);
+        if (mob instanceof Cat cat) cat.setLyingDown(asleep);
+    }
+
+    private void act(JsonObject pet) {
+        String id = text(pet, "id");
+        Mob mob = mobs.get(id);
+        JsonObject doing = doing(pet);
+        Block barrel = home(pet);
+        if (mob == null || !mob.isValid() || doing == null || barrel == null || away(pet)) return;
+        String move = text(doing, "move"), fx = text(doing, "fx");
+        boolean first = !Long.valueOf(doing.get("until").getAsLong()).equals(acting.put(id, doing.get("until").getAsLong()));
+        Player owner = nearest(barrel, pet);
+        if (first) {
+            pose(mob, "");
+            Location to = switch (move) {
+                case "spot", "run" -> roomSpot(barrel);
+                case "owner" -> owner == null ? null : spotBy(barrel, owner.getLocation(), false);
+                case "retreat" -> {
+                    Player anyone = nearest(barrel, null);
+                    yield spotBy(barrel, anyone == null ? centre(barrel) : anyone.getLocation(), true);
+                }
+                case "corner", "front" -> spotBy(barrel, centre(barrel).add(ThreadLocalRandom.current().nextInt(-1, 2), 0, ThreadLocalRandom.current().nextInt(-1, 2)), true);
+                case "bed" -> furniture(barrel, true);
+                case "furniture" -> furniture(barrel, false);
+                default -> null;
+            };
+            if (to == null) mob.getPathfinder().stopPathfinding();
+            else mob.getPathfinder().moveTo(to, move.equals("run") || move.equals("retreat") ? 1.5 : 1.0);
+        } else if (move.equals("run")) {
+            mob.getPathfinder().moveTo(roomSpot(barrel), 1.5);
+        }
+        if (doing.get("look").getAsBoolean() && owner != null) mob.lookAt(owner);
+        // Lie or sit once it has arrived, or the pose would stop it on the way.
+        if (!text(doing, "pose").isEmpty() && !mob.getPathfinder().hasPath()) pose(mob, text(doing, "pose"));
+        perform(mob, fx, first);
+    }
+
+    private void perform(Mob mob, String fx, boolean first) {
+        World world = mob.getWorld();
+        Location at = mob.getLocation(), head = at.clone().add(0, mob.getHeight(), 0);
+        switch (fx) {
+            case "hop" -> { if (mob.isOnGround()) mob.setVelocity(new Vector(0, 0.42, 0)); }
+            case "dig" -> {
+                Block ground = at.getBlock().getRelative(0, -1, 0);
+                if (!ground.getType().isAir()) world.spawnParticle(Particle.BLOCK, at, 16, 0.25, 0.1, 0.25, ground.getBlockData());
+                world.playSound(at, Sound.BLOCK_GRAVEL_HIT, 0.5f, 1.2f);
+            }
+            case "thump" -> {
+                world.playSound(at, Sound.BLOCK_WOOD_HIT, 0.8f, 0.6f);
+                world.spawnParticle(Particle.CRIT, at, 4, 0.2, 0.05, 0.2, 0);
+            }
+            case "nibble" -> world.playSound(at, Sound.ENTITY_GENERIC_EAT, 0.3f, 1.6f);
+            case "groom" -> world.spawnParticle(Particle.SPLASH, head, 6, 0.15, 0.05, 0.15);
+            case "turn" -> mob.setRotation(at.getYaw() + ThreadLocalRandom.current().nextInt(-90, 91), 0);
+            case "spin" -> mob.setRotation(at.getYaw() + 120, 0);
+            case "sleep" -> world.spawnParticle(Particle.CLOUD, head, 1, 0.05, 0.05, 0.05, 0.005);
+            case "hearts" -> { if (first) world.spawnParticle(Particle.HEART, head.add(0, 0.3, 0), 3, 0.3, 0.2, 0.3); }
+            case "sound" -> { if (first && mob.getAmbientSound() != null) world.playSound(at, mob.getAmbientSound(), 0.8f, 1f); }
+            default -> { }
+        }
     }
 
     // ---- A new pet ------------------------------------------------------------------------------
@@ -676,7 +816,10 @@ public final class FamilyPets extends JavaPlugin implements Listener {
         if (food) give(player, id, "/pets/server/care", "feed", item, true);
         else if (held.getType() == Material.BRUSH) give(player, id, "/pets/server/care", "bathe", item, false);
         else if (item.equals("shop:ball") || item.equals("shop:rope")) give(player, id, "/pets/server/care", "play", item, false);
-        else describe(player, pet);
+        else {
+            describe(player, pet);
+            if (item.isEmpty()) give(player, id, "/pets/server/care", "pet", item, false); // an empty hand strokes it
+        }
     }
 
     /** Takes the food first and hands it back if the API says no, so it can't be given twice. */
@@ -714,6 +857,11 @@ public final class FamilyPets extends JavaPlugin implements Listener {
         JsonObject stats = pet.getAsJsonObject("stats");
         say(player, text(pet, "name") + " · Food " + stats.get("hunger").getAsInt() + " · Clean " + stats.get("hygiene").getAsInt()
                 + " · Happy " + stats.get("happiness").getAsInt() + " · Energy " + stats.get("energy").getAsInt());
+        if (pet.has("nature") && !pet.get("nature").isJsonNull()) {
+            JsonObject nature = pet.getAsJsonObject("nature"), doing = doing(pet);
+            say(player, words(text(nature, "primary")) + ", with a " + text(nature, "secondary") + " streak · Bond " + pet.get("friendship").getAsInt()
+                    + (doing == null ? "" : " · " + text(pet, "name") + " " + text(doing, "line")));
+        }
         say(player, "Favorite food: " + words(text(pet, "favorite")) + ". Brush to bathe. More at fam.xgold.tech/pets");
     }
 

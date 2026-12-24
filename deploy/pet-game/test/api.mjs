@@ -114,6 +114,27 @@ for (let day = 0; day < 6; day++) { later(24); ok(await call('POST', '/pets/serv
 assert.equal((await me()).pet.adult, true);
 no(await call('POST', '/pets/server/care', bot, { uuid: stranger.mc_java_uuid, action: 'bathe' }), 403);
 
+// Personality, petting, friendship and what the pet is doing
+state = await me();
+assert.ok(state.pet.nature.primary && state.pet.nature.secondary !== state.pet.nature.primary);
+assert.ok(state.pet.friendship > 0, 'care built friendship');
+assert.ok(state.pet.milestones.length >= 1);
+later(24);
+const before = (await me()).coins;
+ok(await call('POST', '/pets/care', web(carter), { action: 'pet' }));
+state = await me();
+assert.equal(state.coins, before, 'petting pays nothing');
+assert.equal(state.pet.doing.id, 'enjoy');
+now += 7000;
+const first = (await me()).pet.doing;
+assert.ok(first.line && first.until > now && first.id !== 'enjoy', JSON.stringify(first));
+assert.deepEqual((await me()).pet.doing, first, 'the same until it is over');
+const served = ok(await call('GET', `/pets/server/state?near=${id}&strangers=${id}`, bot)).pets[0];
+assert.deepEqual(served.doing, first, 'Minecraft and the website see one behavior');
+now = first.until + 1;
+assert.notEqual((await me()).pet.doing.until, first.until);
+ok(await call('POST', '/pets/server/care', bot, { uuid, action: 'pet' }));
+
 // Unclaim
 ok(await call('POST', '/pets/server/unclaim', bot, { uuid }));
 assert.equal((await me()).home, null); assert.equal((await me()).status, 'ok');
