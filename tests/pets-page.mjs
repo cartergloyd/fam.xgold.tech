@@ -10,7 +10,7 @@ const root=new URL('../',import.meta.url).pathname;
 async function server(){const s=createServer(async(req,res)=>{try{let p=new URL(req.url,'http://local').pathname;if(p.endsWith('/'))p+='index.html';const f=resolve(root,'.'+p);if(!f.startsWith(root))throw Error();const b=await readFile(f);res.setHeader('Content-Type',f.endsWith('.js')?'text/javascript':f.endsWith('.css')?'text/css':f.endsWith('.png')?'image/png':'text/html');res.end(b);}catch{res.writeHead(404);res.end();}});await new Promise(r=>s.listen(0,'127.0.0.1',r));return s;}
 // A room like one a player would build: plank floor, two brick walls, a window, a bed and a flower.
 const PALETTE=[{n:'oak_planks',c:'#aa8a55',h:1},{n:'bricks',c:'#9b5a4a',h:1},{n:'glass',c:'#cfe8ff',h:1},{n:'barrel',c:'#8a6a3c',h:1},{n:'red_carpet',c:'#b02e26',h:0.0625},{n:'poppy',c:'#d9362b',h:0.5,s:1},{n:'oak_fence',c:'#aa8a55',h:1,s:1}];
-function room(){const cells=[];for(let y=0;y<7;y++)for(let z=0;z<9;z++)for(let x=0;x<9;x++){let c=0;if(y===0)c=1;else if((x===0||z===0)&&y<=3)c=y===2&&(x===4||z===4)?3:2;else if(y===1){if(x===4&&z===4)c=4;else if(x>=5&&x<=6&&z===2)c=5;else if(x===2&&z===6)c=6;else if(x===7&&z===6)c=7;}cells.push(c);}return {palette:PALETTE,cells};}
+function room(){const cells=[];for(let y=0;y<6;y++)for(let z=0;z<9;z++)for(let x=0;x<9;x++){let c=0;if(y===0)c=1;else if((x===0||z===0)&&y<=3)c=y===2&&(x===4||z===4)?3:2;else if(y===1){if(x===4&&z===4)c=4;else if(x>=5&&x<=6&&z===2)c=5;else if(x===2&&z===6)c=6;else if(x===7&&z===6)c=7;}cells.push(c);}return {palette:PALETTE,cells};}
 const rules={species:RULES.species,shop:RULES.shop,coinsPerDiamond:100,dailyCoins:10,adultAfterCareDays:7};
 const happy=()=>({status:'ok',serverOnline:true,rules,coins:240,home:{world:'world',x:0,y:64,z:0},away:null,room:room(),command:null,
  barrel:[{id:'carrot',count:12},{id:'diamond',count:3},{id:'shop:ball',count:1},{id:'shop:collar',count:1}],
@@ -28,7 +28,6 @@ async function open(browser,origin,me,{signed=true,width=1440,scheme='light',cal
    if(p==='/pets/me')return route.fulfill({json:state});
    calls.push([p,body]);
    if(p==='/pets/care'){if(body.action==='bathe')state.pet.stats.hygiene=100;return route.fulfill({json:{message:'Clover is squeaky clean.',coins:10,state}});}
-   if(p==='/pets/adopt'){Object.assign(state,happy(),{home:null,room:null,barrel:[],coins:0});state.pet.name=body.name;return route.fulfill({status:201,json:state});}
    return route.fulfill({status:202,json:{state}});
   }
   return route.fulfill({status:404,json:{error:'Not mocked'}});
@@ -48,14 +47,28 @@ test('signed out, not installed, closed and unlinked each say what to do',async(
   }
  }finally{await done();}
 });
-test('adopting sends the choice and then asks for a room',async()=>{
+test('no barrel gives instructions; a placed barrel shows the empty space',async()=>{
  const {browser,origin,done}=await launch();
  try{
-  const {page,calls,errors}=await open(browser,origin,{status:'new',rules,serverOnline:true});
-  await page.locator('#adopt').waitFor();await shot(page,'adopt');
-  await page.getByText('Fox',{exact:true}).click();await page.fill('#pet-name','Maple');await page.click('#adopt button[type=submit]');
-  await page.locator('#stage-note',{hasText:'/pet claim'}).waitFor();
-  assert.deepEqual(calls[0],['/pets/adopt',{species:'fox',name:'Maple'}]);assert.deepEqual(errors,[]);
+  let v=await open(browser,origin,{status:'new',rules,serverOnline:true});
+  await v.page.locator('#setup',{hasText:'!pet'}).waitFor();assert.match(await v.page.locator('#animals').textContent(),/armadillo/);assert.equal(await v.page.locator('#game').isVisible(),false);await shot(v.page,'setup');await v.context.close();
+  v=await open(browser,origin,{status:'waiting',rules,serverOnline:true,home:{world:'world',x:0,y:64,z:0},room:room(),barrel:[]});
+  await v.page.locator('#title',{hasText:'Your space is ready.'}).waitFor();assert.equal(await v.page.locator('#care').isVisible(),false);assert.equal(await v.page.locator('#setup').isVisible(),false);await shot(v.page,'waiting');assert.deepEqual(v.errors,[]);
+ }finally{await done();}
+});
+test('every animal and its variants draw',async()=>{
+ const {browser,origin,done}=await launch();
+ try{
+  const {page,errors}=await open(browser,origin,happy);await page.locator('#stats .meter').first().waitFor();
+  const variants={rabbit:'white',cat:'siamese',wolf:'black',fox:'snow',parrot:'blue',horse:'black:none',frog:'cold',camel:null,llama:'brown',turtle:null,armadillo:null};
+  await page.evaluate(v=>{const c=document.createElement('canvas');c.id='zoo';c.style.cssText='position:fixed;inset:0;width:1200px;height:600px;z-index:99;background:#000';document.body.append(c);
+   const tiles=document.createElement('canvas');tiles.width=1200;tiles.height=600;const t=tiles.getContext('2d');
+   Object.entries(v).forEach(([species,variant],i)=>{const small=document.createElement('canvas');small.style.cssText='position:fixed;width:200px;height:300px';document.body.append(small);
+    window.petDraw.render(small,{room:{palette:[{n:'oak_planks',c:'#8a7350',h:1}],cells:Array.from({length:486},(_,j)=>{const x=j%9,z=Math.floor(j/9)%9;return j<81&&x>=3&&x<=5&&z>=3&&z<=5?1:0;})},turns:0,pet:{species,variant,accessory:'hat',scale:2.6,x:4.5,z:4.5,y:1,facing:0}});
+    t.drawImage(small,(i%6)*200,Math.floor(i/6)*300,200,300);small.remove();});
+   c.width=1200;c.height=600;c.getContext('2d').drawImage(tiles,0,0);},variants);
+  if(process.env.PETS_SHOTS)await page.locator('#zoo').screenshot({path:`${process.env.PETS_SHOTS}/zoo.png`});
+  assert.deepEqual(errors,[]);
  }finally{await done();}
 });
 test('feed, bathe, shop, trade and tabs',async()=>{

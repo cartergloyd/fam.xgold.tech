@@ -63,24 +63,38 @@ start_server() {
 }
 : > "$dir/console.log"; start_server
 
-echo "INSERT INTO family_pets(user_id,species,name,personality,hunger,hygiene,happiness,energy,stats_at,last_care_at)
- SELECT id,'rabbit','Clover','shy',40,40,40,100,now(),now() FROM family_users WHERE name='Carter';" | sql
-
 cmd forceload add -16 -16 15 15
-cmd fill -4 -61 -4 4 -61 4 minecraft:oak_planks
-cmd fill -4 -60 -4 -4 -59 4 minecraft:bricks
-cmd setblock 2 -60 2 minecraft:red_carpet
-cmd setblock 0 -60 0 minecraft:barrel
-cmd item replace block 0 -60 0 container.0 with minecraft:carrot 4
-cmd item replace block 0 -60 0 container.1 with minecraft:diamond 3
-cmd pet claim world 0 -60 0 $uuid
+# The barrel is one block under the middle of the floor; the space is the five blocks above the floor.
+cmd setblock 0 -61 0 minecraft:barrel
+cmd fill -4 -60 -4 4 -60 4 minecraft:oak_planks
+cmd fill -4 -59 -4 -4 -58 4 minecraft:bricks
+cmd setblock 2 -59 2 minecraft:red_carpet
+cmd item replace block 0 -61 0 container.0 with minecraft:carrot 4
+cmd item replace block 0 -61 0 container.1 with minecraft:diamond 3
+# Stands in for the player placing a renamed "!pet" barrel, which needs a real client.
+curl -s -X POST "http://127.0.0.1:$port/family/pets/server/claim" -H 'X-Pets-Secret: test-plugin-secret' -d "{\"uuid\":\"$uuid\",\"world\":\"world\",\"x\":0,\"y\":-61,\"z\":0}" >/dev/null
 
-until_sql "claiming saves the room's place" "SELECT world||','||x||','||y||','||z FROM family_pets" "world,0,-60,0"
-until_sql "the room's blocks arrive" "SELECT jsonb_array_length(room->'cells') FROM family_pets" "567"
+until_sql "the space is saved, with no pet yet" "SELECT x||','||y||','||z||' '||(species IS NULL) FROM family_pets" "0,-61,0 true"
+until_sql "the floor and five blocks of room arrive" "SELECT jsonb_array_length(room->'cells') FROM family_pets" "486"
 until_sql "the barrel contents arrive" "SELECT string_agg(i->>'id'||':'||(i->>'count'),' ' ORDER BY i->>'id') FROM family_pets, jsonb_array_elements(barrel) i" "carrot:4 diamond:3"
+
+# A saddled horse is left alone until the saddle comes off; an unnamed animal is never adopted.
+cmd summon minecraft:pig 2 -59 -2 '{CustomName:"Porky",NoAI:1b}'
+cmd summon minecraft:cow -2 -59 -2 '{NoAI:1b}'
+cmd summon minecraft:horse -2 -59 2 '{CustomName:"Dobbin",Tame:1b,NoAI:1b,equipment:{saddle:{id:"minecraft:saddle"}}}'
+sleep 6
+until_sql "a saddled horse isn't taken" "SELECT species IS NULL FROM family_pets" "t"
+cmd kill @e[type=minecraft:horse]
+cmd kill @e[type=minecraft:cow]
+cmd kill @e[type=minecraft:pig]
+cmd summon minecraft:rabbit 1 -59 1 '{CustomName:"Clover",RabbitType:1}'
+until_sql "a name-tagged rabbit becomes the pet, colour and all" "SELECT species||' '||name||' '||variant FROM family_pets" "rabbit Clover white"
+sleep 4
 until_log "one pet appears, by name" 'execute if entity @e[type=minecraft:rabbit,name=Clover]' 'Test passed\. Count: 1$'
+until_log "it keeps its colour" 'data get entity @e[type=minecraft:rabbit,limit=1] RabbitType' 'entity data: 1$'
 cmd "damage @e[type=minecraft:rabbit,limit=1] 100"
 until_log "the pet can't be hurt" 'execute if entity @e[type=minecraft:rabbit]' 'Test passed\. Count: 1$'
+echo "UPDATE family_pets SET hunger=40, stats_at=now();" | sql
 
 queue() { echo "INSERT INTO family_pet_commands(pet_id,type,args) SELECT id,'$1','$2' FROM family_pets;" | sql; }
 queue feed '{"food":"carrot"}'
@@ -88,7 +102,7 @@ until_sql "website feeding takes a carrot and feeds" "SELECT status||' '||(SELEC
 # As if the report had been lost: the same command is offered again and must not take a second carrot.
 echo "UPDATE family_pet_commands SET status='pending' WHERE type='feed';" | sql
 until_sql "a repeated command is only reported" "SELECT status FROM family_pet_commands WHERE type='feed'" "done"
-until_log "...and took nothing more" 'data get block 0 -60 0 Items' 'count: 3, Slot: 0b|Slot: 0b, count: 3|count: 3, id: "minecraft:carrot"|id: "minecraft:carrot", count: 3'
+until_log "...and took nothing more" 'data get block 0 -61 0 Items' 'count: 3, Slot: 0b|Slot: 0b, count: 3|count: 3, id: "minecraft:carrot"|id: "minecraft:carrot", count: 3'
 
 queue trade '{"diamonds":2}'
 until_sql "trading diamonds pays coins" "SELECT coalesce(sum(delta),0) FROM family_pet_ledger WHERE reason LIKE 'traded%'" "200"
@@ -97,13 +111,14 @@ until_sql "a purchase lands in the barrel" "SELECT count(*) FROM family_pets, js
 queue trade '{"diamonds":50}'
 until_sql "too few diamonds fails" "SELECT status FROM family_pet_commands WHERE args->>'diamonds'='50'" "failed"
 
-cmd setblock 0 -61 0 minecraft:hopper
+cmd setblock 0 -62 0 minecraft:hopper
 sleep 4
-until_log "a hopper can't drain the barrel" 'data get block 0 -61 0 Items' 'data: \[\]'
-cmd setblock 0 -61 0 minecraft:oak_planks
-cmd summon minecraft:tnt 1 -60 0 '{fuse:1}'
+until_log "a hopper can't drain the barrel" 'data get block 0 -62 0 Items' 'data: \[\]'
+cmd setblock 0 -62 0 minecraft:dirt
+cmd summon minecraft:tnt 1 -59 0 '{fuse:1}'
 sleep 3
-until_log "an explosion leaves the barrel" 'execute if block 0 -60 0 minecraft:barrel' 'Test passed'
+until_log "an explosion leaves the barrel" 'execute if block 0 -61 0 minecraft:barrel' 'Test passed'
+cmd fill -4 -60 -4 4 -60 4 minecraft:oak_planks
 
 echo stop >&3; wait $mc; : > "$dir/console.log"; start_server
 until_log "after a restart there is exactly one pet" 'execute if entity @e[type=minecraft:rabbit,name=Clover]' 'Test passed\. Count: 1$'
@@ -114,10 +129,21 @@ read -r ax az <<< "$(echo "SELECT away_x||' '||away_z FROM family_pets" | sql)"
 [ -n "${az:-}" ] || { echo "FAIL the runaway has no hiding place"; fails=$((fails+1)); ax=200; az=200; }
 cmd forceload add $ax $az
 until_log "...and waits $ax,$az" "execute positioned $ax ~ $az if entity @e[type=minecraft:rabbit,distance=0..400]" 'Test passed'
-until_log "...away from the room" "execute positioned 0 -60 0 unless entity @e[type=minecraft:rabbit,distance=..50]" 'Test passed'
+until_log "...away from the room" "execute positioned 0 -59 0 unless entity @e[type=minecraft:rabbit,distance=..50]" 'Test passed'
 curl -s -X POST "http://127.0.0.1:$port/family/pets/server/return" -H 'X-Pets-Secret: test-plugin-secret' -d "{\"uuid\":\"$uuid\",\"food\":\"carrot\"}" >/dev/null
-until_log "and is back in its room once lured" "execute positioned 0 -60 0 if entity @e[type=minecraft:rabbit,distance=..12]" 'Test passed'
+until_log "and is back in its room once lured" "execute positioned 0 -59 0 if entity @e[type=minecraft:rabbit,distance=..12]" 'Test passed'
 
 grep -E 'Exception|\[FamilyPets\].*(failed|unavailable)|Could not pass event' "$dir/console.log" | head -10
+# Animals that think for themselves (no goals to remove) still get adopted and stay.
+echo "UPDATE family_pets SET species=NULL, name=NULL, variant=NULL;" | sql
+cmd kill @e[type=minecraft:rabbit]
+for kind in frog camel armadillo; do
+  echo "UPDATE family_pets SET species=NULL, name=NULL, variant=NULL;" | sql
+  sleep 5
+  cmd summon minecraft:$kind 1 -59 1 '{CustomName:"Kind"}'
+  until_sql "a $kind can be the pet" "SELECT species FROM family_pets" "$kind"
+  sleep 6
+  until_log "...and stays in the space" "execute positioned 0 -59 0 if entity @e[type=minecraft:$kind,distance=..9]" 'Test passed\. Count: 1$'
+done
 echo "failures: $fails"
 exit $((fails > 0))

@@ -21,27 +21,32 @@ const barrel = [{ id: 'carrot', count: 4 }, { id: 'diamond', count: 3 }];
 // Who gets in
 no(await call('GET', '/pets/me', {}), 401);
 assert.equal(ok(await call('GET', '/pets/me', web(stranger))).status, 'closed');
-no(await call('POST', '/pets/adopt', web(stranger), { species: 'cat', name: 'Nope' }), 403);
+no(await call('POST', '/pets/care', web(stranger), { action: 'bathe' }), 403);
 no(await call('GET', '/pets/server/state', { 'X-Pets-Secret': 'wrong-plugin-secret' }), 403);
-no(await call('POST', '/pets/adopt', { ...web(carter), Origin: 'https://evil.example' }, { species: 'cat', name: 'X' }), 403);
+no(await call('POST', '/pets/care', { ...web(carter), Origin: 'https://evil.example' }, { action: 'bathe' }), 403);
 
-// Adopt
+// Place the barrel: a space with no pet in it yet
+const uuidAdopt = { uuid, species: 'rabbit', name: 'Clover', variant: 'brown', adult: false };
 assert.equal((await me()).status, 'new');
-no(await call('POST', '/pets/adopt', web(carter), { species: 'constructor', name: 'X' }), 400);
-no(await call('POST', '/pets/adopt', web(carter), { species: 'rabbit', name: '<b>' }), 400);
-let state = ok(await call('POST', '/pets/adopt', web(carter), { species: 'rabbit', name: 'Clover' }), 201);
-assert.equal(state.pet.name, 'Clover'); assert.equal(state.home, null); assert.equal(state.coins, 0);
-no(await call('POST', '/pets/adopt', web(carter), { species: 'cat', name: 'Two' }), 409);
-no(await call('POST', '/pets/feed', web(carter), { food: 'carrot' }), 409, /barrel/i);
-
-// Claim a room and send it
+no(await call('POST', '/pets/server/adopt', bot, uuidAdopt), 409, /barrel/);
 await pending();
 ok(await call('POST', '/pets/server/claim', bot, { uuid, world: 'world', x: 100, y: 65, z: -40 }));
-const id = (await me()).pet.id;
-ok(await call('POST', '/pets/server/room', bot, { pet: id, barrel, room: { palette: [{ n: 'oak_planks', c: '#aa8855', h: 1 }], cells: Array(567).fill(1) } }));
+let state = await me();
+assert.equal(state.status, 'waiting'); assert.equal(state.home.x, 100);
+no(await call('POST', '/pets/feed', web(carter), { food: 'carrot' }), 404, /name-tagged/);
+const id = ok(await call('GET', '/pets/server/state', bot)).pets[0].id;
+ok(await call('POST', '/pets/server/room', bot, { pet: id, barrel, room: { palette: [{ n: 'oak_planks', c: '#aa8855', h: 1 }], cells: Array(486).fill(1) } }));
 no(await call('POST', '/pets/server/room', bot, { pet: id, barrel: [{ id: 'bad id', count: 1 }] }), 400);
+assert.equal((await me()).room.cells.length, 486);
+
+// Bring a name-tagged animal in
+no(await call('POST', '/pets/server/adopt', bot, { ...uuidAdopt, species: 'constructor' }), 400);
+no(await call('POST', '/pets/server/adopt', bot, { ...uuidAdopt, uuid: stranger.mc_java_uuid }), 403);
+ok(await call('POST', '/pets/server/adopt', bot, uuidAdopt), 201);
+no(await call('POST', '/pets/server/adopt', bot, uuidAdopt), 409, /already/);
 state = await me();
-assert.equal(state.room.cells.length, 567); assert.deepEqual(state.barrel, barrel); assert.equal(state.serverOnline, true);
+assert.equal(state.status, 'ok'); assert.equal(state.pet.name, 'Clover'); assert.equal(state.pet.variant, 'brown'); assert.equal(state.pet.adult, false); assert.equal(state.coins, 0);
+assert.deepEqual(state.barrel, barrel); assert.equal(state.serverOnline, true);
 
 // Web feeding goes through the barrel, once
 ok(await call('POST', '/pets/feed', web(carter), { food: 'carrot' }), 202);
@@ -111,6 +116,6 @@ no(await call('POST', '/pets/server/care', bot, { uuid: stranger.mc_java_uuid, a
 
 // Unclaim
 ok(await call('POST', '/pets/server/unclaim', bot, { uuid }));
-assert.equal((await me()).home, null);
+assert.equal((await me()).home, null); assert.equal((await me()).status, 'ok');
 console.log('API: all checks passed');
 await database.destroy();

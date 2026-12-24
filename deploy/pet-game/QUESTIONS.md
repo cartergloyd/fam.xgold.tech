@@ -1,5 +1,7 @@
 # Game design questions
 
+**Pinned on 2026-12-24** while acquiring a pet was reworked.
+
 Each has a current choice so the game is playable. Numbers live in `pets-rules.json`.
 
 1. **Pace.** Food drops 2 points an hour (empty in about 2 days), clean 1, happy 1.5. Too needy, or too easy?
@@ -12,5 +14,6 @@ Each has a current choice so the game is playable. Numbers live in `pets-rules.j
 8. **Personality.** Rolled at adoption and only shown in text. What should it change?
 9. **Growth.** Baby to adult after 7 days with care, nothing after that. More stages or unlocks?
 10. **Accessories.** Shown on the website only. Worth showing in Minecraft too?
-11. **Favorites.** Carrot, salmon, cooked beef, sweet berries, wheat seeds. Right difficulty?
-12. **Room.** Is 9×9 and 6 high the right size?
+11. **Favorites.** Carrot, salmon, cooked beef, sweet berries, wheat seeds, apple (horse), slime ball (frog), cactus (camel), wheat (llama), seagrass (turtle), spider eye (armadillo). Right difficulty?
+12. **Room.** Is 9×9 with five blocks of room the right size?
+13. **Releasing a pet.** There is no way to give one up and bring in another. Should there be?

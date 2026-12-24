@@ -1,7 +1,7 @@
 /* Draws the pet's room and the pet in isometric view on a 2D canvas. Blocks are flat-colored boxes;
    no Minecraft textures. The room arrives as a 9×7×9 grid from the FamilyPets plugin. */
 (() => {
-  const SIZE = 9, LAYERS = 7;
+  const SIZE = 9, LAYERS = 6; // the floor and five blocks of space
 
   const shade = (hex, f) => {
     const n = parseInt(hex.slice(1), 16);
@@ -38,7 +38,48 @@
       box(0, 0.12, 0, 0.26, 0.34, 0.24, '#e0352b'), box(-0.17, 0.16, -0.02, 0.08, 0.28, 0.2, '#1e6fd9'), box(0.17, 0.16, -0.02, 0.08, 0.28, 0.2, '#1e6fd9'),
       box(0, 0.46, 0.04, 0.24, 0.24, 0.24, '#e0352b'), box(0, 0.5, 0.2, 0.1, 0.12, 0.1, '#f2c230'),
       box(0, 0.14, -0.2, 0.14, 0.08, 0.22, '#1e6fd9'), ...eyes(0.07, 0.58, 0.165)] },
+    horse: { neck: [0.6, 0.22, 0.42], head: [1.12, 0.52], boxes: [
+      ...legs('#8a5a2b', 0.13, 0.28, 0.4, 0.11), box(0, 0.4, -0.04, 0.4, 0.34, 0.74, '#9c6b35'), box(0, 0.62, 0.34, 0.2, 0.38, 0.22, '#9c6b35'),
+      box(0, 0.9, 0.46, 0.24, 0.22, 0.38, '#9c6b35'), box(-0.08, 1.12, 0.34, 0.06, 0.12, 0.06, '#8a5a2b'), box(0.08, 1.12, 0.34, 0.06, 0.12, 0.06, '#8a5a2b'),
+      box(0, 0.74, 0.21, 0.08, 0.4, 0.08, '#3b2616'), box(0, 0.34, -0.45, 0.12, 0.38, 0.1, '#3b2616'), ...eyes(0.09, 1.02, 0.655)] },
+    frog: { neck: [0.18, 0.3, 0.2], head: [0.38, 0.14], boxes: [
+      ...legs('#b8642c', 0.19, 0.14, 0.08, 0.14), box(0, 0.06, 0, 0.42, 0.2, 0.44, '#d07a3a'), box(0, 0.07, 0.04, 0.44, 0.08, 0.38, '#e8c9a0'),
+      box(-0.12, 0.26, 0.14, 0.12, 0.12, 0.12, '#d07a3a'), box(0.12, 0.26, 0.14, 0.12, 0.12, 0.12, '#d07a3a'), ...eyes(0.12, 0.29, 0.205)] },
+    camel: { neck: [0.86, 0.22, 0.56], head: [1.32, 0.66], boxes: [
+      ...legs('#b8894a', 0.15, 0.3, 0.55, 0.11), box(0, 0.55, -0.02, 0.46, 0.34, 0.78, '#d2a35f'), box(0, 0.89, -0.08, 0.3, 0.22, 0.32, '#c99a55'),
+      box(0, 0.66, 0.46, 0.18, 0.5, 0.18, '#d2a35f'), box(0, 1.08, 0.58, 0.24, 0.24, 0.36, '#d2a35f'),
+      box(-0.1, 1.3, 0.46, 0.06, 0.08, 0.06, '#b8894a'), box(0.1, 1.3, 0.46, 0.06, 0.08, 0.06, '#b8894a'),
+      box(0, 0.44, -0.45, 0.07, 0.36, 0.07, '#b8894a'), ...eyes(0.09, 1.2, 0.765)] },
+    llama: { neck: [0.74, 0.26, 0.34], head: [1.16, 0.34], boxes: [
+      ...legs('#d8c7a4', 0.13, 0.22, 0.34, 0.12), box(0, 0.34, -0.04, 0.42, 0.34, 0.62, '#e6d6b3'), box(0, 0.6, 0.26, 0.26, 0.56, 0.22, '#e6d6b3'),
+      box(0, 0.88, 0.44, 0.18, 0.14, 0.16, '#cbb78f'), box(-0.09, 1.16, 0.26, 0.07, 0.18, 0.07, '#d8c7a4'), box(0.09, 1.16, 0.26, 0.07, 0.18, 0.07, '#d8c7a4'),
+      ...eyes(0.09, 1.02, 0.375)] },
+    turtle: { neck: [0.16, 0.2, 0.34], head: [0.34, 0.4], boxes: [
+      ...legs('#3f8f4f', 0.27, 0.2, 0.08, 0.14), box(0, 0.06, -0.02, 0.5, 0.14, 0.58, '#2f6b3a'), box(0, 0.2, -0.02, 0.36, 0.09, 0.42, '#4d8a46'),
+      box(0, 0.08, 0.37, 0.22, 0.2, 0.2, '#57a866'), ...eyes(0.08, 0.19, 0.475)] },
+    armadillo: { neck: [0.22, 0.24, 0.26], head: [0.4, 0.34], boxes: [
+      ...legs('#a0685c', 0.13, 0.14, 0.1), box(0, 0.08, -0.02, 0.4, 0.28, 0.44, '#8b5f55'), box(0, 0.36, -0.02, 0.32, 0.08, 0.34, '#a8786a'),
+      box(0, 0.12, 0.3, 0.22, 0.2, 0.22, '#c4978a'), box(-0.08, 0.3, 0.26, 0.07, 0.14, 0.05, '#a0685c'), box(0.08, 0.3, 0.26, 0.07, 0.14, 0.05, '#a0685c'),
+      box(0, 0.12, -0.32, 0.08, 0.1, 0.18, '#a0685c'), ...eyes(0.07, 0.23, 0.415)] },
   };
+
+  // Each model is drawn in one coat; another variant swaps those colors: [the coat color in the model, its replacement].
+  const COATS = {
+    rabbit: { from: ['#c9a57c', '#a98762'], white: ['#f4f4f2', '#d8d8d4'], black: ['#3a3a3c', '#242426'], white_splotched: ['#e8e4dc', '#3a3a3c'], gold: ['#f0d98a', '#d1b765'], salt_and_pepper: ['#8d8880', '#6c675f'], brown: ['#9c7650', '#7c5b3c'] },
+    cat: { from: ['#e8953a', '#c46f1f'], black: ['#3a3a3c', '#242426'], all_black: ['#2c2c2e', '#1d1d1f'], white: ['#f4f4f2', '#d8d8d4'], siamese: ['#e9dcc3', '#5b4332'], british_shorthair: ['#b9bcc2', '#8f939b'], persian: ['#f0d9b0', '#d1b483'], ragdoll: ['#ece5d8', '#7b6656'], tabby: ['#8a7458', '#4f4030'], calico: ['#f0ede6', '#d9822b'], jellie: ['#a7a9ae', '#f0f0ee'] },
+    fox: { from: ['#e3691e', '#b84f10'], snow: ['#eef1f4', '#b9c2cc'] },
+    parrot: { from: ['#e0352b', '#1e6fd9'], blue: ['#1e6fd9', '#0b3f8a'], green: ['#4cab3c', '#2f7a26'], cyan: ['#2fb6c9', '#1c7f8e'], gray: ['#b4b7bd', '#777b83'] },
+    horse: { from: ['#9c6b35', '#8a5a2b'], white: ['#ece9e2', '#d5d1c8'], creamy: ['#c99a55', '#ae8142'], chestnut: ['#a8582c', '#8c4520'], brown: ['#7a4a26', '#63391b'], black: ['#35302d', '#24201e'], gray: ['#8d8d90', '#737376'], dark_brown: ['#4a2f1c', '#382212'] },
+    llama: { from: ['#e6d6b3', '#d8c7a4'], white: ['#ecece8', '#dcdcd6'], brown: ['#8a6440', '#735233'], gray: ['#9a9a9e', '#838388'] },
+    frog: { from: ['#d07a3a', '#b8642c'], cold: ['#7a9a4a', '#617c39'], warm: ['#d9d4c8', '#bbb5a6'] },
+    wolf: { from: ['#c7c7cc', '#d1d1d6'], black: ['#3a3a3c', '#48484a'], ashen: ['#d8dce2', '#e4e7ec'], chestnut: ['#a97e5f', '#b98d6d'], rusty: ['#b4643a', '#c27248'], snowy: ['#f1f3f5', '#fafbfc'], spotted: ['#c99a62', '#d6a970'], striped: ['#b9a077', '#c6ae86'], woods: ['#8a6b4c', '#997a5a'] },
+  };
+
+  function coated(species, variant, boxes) {
+    const coat = COATS[species], next = coat?.[String(variant || '').split(':')[0]];
+    if (!next) return boxes;
+    return boxes.map(b => { const i = coat.from.indexOf(b[6]); return i < 0 ? b : [...b.slice(0, 6), next[i]]; });
+  }
 
   function accessory(kind, model) {
     const [ny, nw, nz] = model.neck, [hy, hz] = model.head;
@@ -131,7 +172,7 @@
       const model = MODELS[pet.species] || MODELS.rabbit, size = pet.scale || 1;
       const [px, , pz] = rotate([pet.x, 0, pet.z, 0, 0, 0, ''], turns, mid, mid);
       const facing = ((pet.facing || 0) + turns) % 4;
-      const parts = [...model.boxes, ...accessory(pet.accessory, model)]
+      const parts = [...coated(pet.species, pet.variant, model.boxes), ...accessory(pet.accessory, model)]
         .map(part => rotate(part, facing, 0, 0))
         .map(([x, y, z, w, h, d, c]) => [px + x * size, pet.y + y * size, pz + z * size, w * size, h * size, d * size, c])
         .sort((a, b) => (a[0] + a[3] / 2 + a[2] + a[5] / 2 + a[1] + a[4] / 2) - (b[0] + b[3] / 2 + b[2] + b[5] / 2 + b[1] + b[4] / 2));

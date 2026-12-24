@@ -19,7 +19,13 @@
     "cat": { "label": "Cat", "favorite": "salmon", "foods": ["salmon", "cod", "cooked_salmon", "cooked_cod"] },
     "wolf": { "label": "Wolf", "favorite": "cooked_beef", "foods": ["cooked_beef", "cooked_porkchop", "cooked_chicken", "cooked_mutton"] },
     "fox": { "label": "Fox", "favorite": "sweet_berries", "foods": ["sweet_berries", "glow_berries", "cooked_chicken"] },
-    "parrot": { "label": "Parrot", "favorite": "wheat_seeds", "foods": ["wheat_seeds", "melon_seeds", "pumpkin_seeds", "beetroot_seeds"] }
+    "parrot": { "label": "Parrot", "favorite": "wheat_seeds", "foods": ["wheat_seeds", "melon_seeds", "pumpkin_seeds", "beetroot_seeds"] },
+    "horse": { "label": "Horse", "favorite": "apple", "foods": ["apple", "golden_apple", "golden_carrot", "sugar", "wheat"] },
+    "frog": { "label": "Frog", "favorite": "slime_ball", "foods": ["slime_ball"] },
+    "camel": { "label": "Camel", "favorite": "cactus", "foods": ["cactus", "bread", "apple"] },
+    "llama": { "label": "Llama", "favorite": "wheat", "foods": ["wheat", "hay_block"] },
+    "turtle": { "label": "Turtle", "favorite": "seagrass", "foods": ["seagrass", "kelp"] },
+    "armadillo": { "label": "Armadillo", "favorite": "spider_eye", "foods": ["spider_eye"] }
   },
   "shop": {
     "treat": { "label": "Pet treat", "kind": "food", "price": 20, "material": "cookie" },

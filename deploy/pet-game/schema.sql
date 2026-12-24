@@ -24,6 +24,13 @@ CREATE TABLE IF NOT EXISTS family_pet_commands (
  status text NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','done','failed')), message text,
  date_created timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now()
 );
+-- A row starts as a claimed space; the pet arrives when a name-tagged animal is brought into it.
+ALTER TABLE family_pets ADD COLUMN IF NOT EXISTS variant text;
+ALTER TABLE family_pets ALTER COLUMN species DROP NOT NULL;
+ALTER TABLE family_pets ALTER COLUMN name DROP NOT NULL;
+ALTER TABLE family_pets ALTER COLUMN personality DROP NOT NULL;
+ALTER TABLE family_pets DROP CONSTRAINT IF EXISTS family_pets_name_check;
+ALTER TABLE family_pets ADD CONSTRAINT family_pets_name_check CHECK(length(name) BETWEEN 1 AND 50);
 -- One barrel action at a time per pet, so coins and food can't be spent twice.
 CREATE UNIQUE INDEX IF NOT EXISTS family_pet_commands_pending ON family_pet_commands(pet_id) WHERE status='pending';
 ALTER TABLE family_pets OWNER TO fam;

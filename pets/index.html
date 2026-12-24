@@ -4,9 +4,9 @@
 <title>Family Pets</title>
 <meta name="description" content="Look after your pet on the family Minecraft server, from the browser.">
 <meta name="robots" content="noindex">
-<link rel="stylesheet" href="/tokens.css"><link rel="stylesheet" href="/ribbon.css?v=6"><link rel="stylesheet" href="/family-account.css?v=3"><link rel="stylesheet" href="/pets/page.css?v=1">
+<link rel="stylesheet" href="/tokens.css"><link rel="stylesheet" href="/ribbon.css?v=6"><link rel="stylesheet" href="/family-account.css?v=3"><link rel="stylesheet" href="/pets/page.css?v=2">
 <script src="/family-directory.js?v=3"></script><script src="/profile-match.js?v=1"></script><script src="/family-account.js?v=3"></script><script src="/ribbon.js?v=7" defer></script>
-<script src="/pets/draw.js?v=1" defer></script><script src="/pets/page.js?v=1" defer></script>
+<script src="/pets/draw.js?v=2" defer></script><script src="/pets/page.js?v=2" defer></script>
 </head><body>
 <family-ribbon></family-ribbon>
 <main>
@@ -19,13 +19,17 @@
 <a id="link-mc" class="button" href="/mc/" hidden>Add your account</a>
 </section>
 
-<form id="adopt" class="card" hidden>
-<h2>Adopt your pet.</h2>
-<fieldset><legend>Animal</legend><div id="species" class="choices"></div></fieldset>
-<label for="pet-name">Name</label>
-<input id="pet-name" name="name" required maxlength="16" autocomplete="off" pattern="[A-Za-z][A-Za-z '\-]*">
-<button class="button" type="submit">Adopt</button>
-</form>
+<section id="setup" class="card" hidden>
+<h2>Make room for a pet.</h2>
+<ol>
+<li>In an anvil, rename a barrel <strong>!pet</strong>.</li>
+<li>Place it where the middle of your floor will be, one block down.</li>
+<li>Build a 9×9 floor over it. Your pet gets five blocks of room above the floor.</li>
+<li>Bring in a name-tagged animal.</li>
+</ol>
+<p class="fine">Food and diamonds go in the barrel, so leave yourself a way down to it.</p>
+<p id="animals" class="fine"></p>
+</section>
 
 <div id="game" hidden>
 <section class="stage-wrap" aria-label="Your pet's room">
@@ -34,6 +38,7 @@
 <button type="button" id="turn" class="round" aria-label="Turn the room"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.6-5.9M18 2.5v4h-4" /></svg></button>
 </section>
 <p id="barrel-line" class="fine"></p>
+<div id="care">
 <dl id="stats" class="stats"></dl>
 
 <div class="tabs" role="tablist" aria-label="Activities">
@@ -63,6 +68,7 @@
 <p class="fine">Coins can’t be turned back into diamonds. Purchases arrive in your barrel.</p>
 <div id="shop" class="grid"></div>
 </section>
+</div>
 </div>
 </main>
 </body></html>

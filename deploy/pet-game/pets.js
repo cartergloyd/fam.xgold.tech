@@ -7,7 +7,7 @@ export const RULES = JSON.parse(readFileSync(new URL('./pets-rules.json', import
 const ORIGIN = 'https://fam.xgold.tech';
 // Written next to this file by install.py; without it the plugin routes refuse everyone.
 const secretFile = new URL('./pets-secret', import.meta.url);
-const DAY = 86400000, ROOM_CELLS = 9 * 9 * 7;
+const DAY = 86400000, ROOM_CELLS = 9 * 9 * 6; // the floor and five blocks of space
 const clamp = n => Math.max(0, Math.min(100, n));
 const time = v => v ? new Date(v).getTime() : 0;
 const json = v => typeof v === 'string' ? JSON.parse(v) : v;
@@ -58,10 +58,11 @@ export function care(pet, action, now, food) {
 }
 
 export function ranAway(pet, now) {
-  return !!pet.world && !pet.away_since && now - time(pet.last_care_at) > RULES.runawayDays * DAY;
+  return !!pet.species && !!pet.world && !pet.away_since && now - time(pet.last_care_at) > RULES.runawayDays * DAY;
 }
 
-const name = v => typeof v === 'string' && /^[A-Za-z][A-Za-z '-]{0,15}$/.test(v.trim()) ? v.trim() : null;
+// A name tag can say anything; drop formatting codes and control characters and keep the rest.
+const name = v => typeof v === 'string' && v.replace(/§.|\p{C}/gu, '').trim().slice(0, 50) || null;
 const int = (v, limit = 30000000) => Number.isInteger(v) && Math.abs(v) <= limit ? v : null;
 function cleanBarrel(list) {
   if (!Array.isArray(list) || list.length > 27) return null;
@@ -117,7 +118,7 @@ export default function petsHub(router, { database }, options) {
   const view = pet => {
     const stats = statsAt(pet, clock());
     return {
-      id: pet.id, name: pet.name, species: pet.species, personality: pet.personality, accessory: pet.accessory,
+      id: pet.id, name: pet.name, species: pet.species, variant: pet.variant, personality: pet.personality, accessory: pet.accessory,
       adult: pet.care_days >= RULES.adultAfterCareDays, careDays: pet.care_days,
       stats: Object.fromEntries(Object.entries(stats).map(([k, v]) => [k, Math.round(v)])),
     };
@@ -128,16 +129,18 @@ export default function petsHub(router, { database }, options) {
     if (!allowed(user)) return { status: 'closed', ...base };
     if (!linked(user)) return { status: 'unlinked', ...base };
     let pet = await database('family_pets').where({ user_id: user.id }).first();
-    if (!pet) return { status: 'new', ...base };
+    const space = p => ({ home: p.world ? { world: p.world, x: p.x, y: p.y, z: p.z } : null, room: p.room ? json(p.room) : null, barrel: json(p.barrel) || [] });
+    // No barrel placed yet, or a space waiting for its animal.
+    if (!pet?.species) return pet?.world ? { status: 'waiting', ...base, ...space(pet) } : { status: 'new', ...base };
     pet = await settle(database, pet);
     const command = await database('family_pet_commands').where({ pet_id: pet.id }).orderBy('date_created', 'desc').select('id', 'type', 'status', 'message').first();
     const round = v => Math.round(v / 25) * 25;
     return {
       status: 'ok', ...base, pet: view(pet), coins: await balance(database, pet),
-      home: pet.world ? { world: pet.world, x: pet.x, y: pet.y, z: pet.z } : null,
+      ...space(pet),
       // A rough area only: finding the pet is the game.
       away: pet.away_since ? { world: pet.world, x: round(pet.away_x), z: round(pet.away_z) } : null,
-      room: pet.room ? json(pet.room) : null, barrel: json(pet.barrel) || [], command: command || null,
+      command: command || null,
     };
   }
 
@@ -168,12 +171,12 @@ export default function petsHub(router, { database }, options) {
   const mine = (user, fn) => database.transaction(async trx => {
     if (!allowed(user) || !linked(user)) failure(403, 'Family Pets is not open for this account yet.');
     const pet = await trx('family_pets').where({ user_id: user.id }).forUpdate().first();
-    if (!pet) failure(404, 'Adopt a pet first.');
+    if (!pet?.species) failure(404, 'Bring a name-tagged animal into your space first.');
     return fn(trx, await settle(trx, pet));
   });
 
   async function queue(trx, pet, type, args) {
-    if (!pet.world) failure(409, `Claim a barrel for ${pet.name} in Minecraft first.`);
+    if (!pet.world) failure(409, `Place your !pet barrel for ${pet.name} first.`);
     if (clock() - polled >= 15000) failure(503, 'The Minecraft server is offline, so the barrel is out of reach.');
     if (await trx('family_pet_commands').where({ pet_id: pet.id, status: 'pending' }).first()) failure(409, 'Still working on the last one. Give it a moment.');
     const [row] = await trx('family_pet_commands').insert({ pet_id: pet.id, type, args: JSON.stringify(args) }).returning('*');
@@ -181,20 +184,6 @@ export default function petsHub(router, { database }, options) {
   }
 
   router.get('/pets/me', web(async (_req, res, user) => res.json(await state(user))));
-
-  router.post('/pets/adopt', web(async (req, res, user) => {
-    if (!allowed(user) || !linked(user)) failure(403, 'Family Pets is not open for this account yet.');
-    const species = own(RULES.species, req.body?.species) && req.body.species, petName = name(req.body?.name);
-    if (!species) failure(400, 'Choose an animal.');
-    if (!petName) failure(400, 'Names are 1–16 letters. Spaces, apostrophes and hyphens are fine.');
-    if (await database('family_pets').where({ user_id: user.id }).first()) failure(409, 'You already have a pet.');
-    const now = new Date(clock());
-    await database('family_pets').insert({
-      user_id: user.id, species, name: petName, personality: RULES.personalities[randomInt(RULES.personalities.length)],
-      hunger: 70, hygiene: 70, happiness: 70, energy: 100, stats_at: now, last_care_at: now,
-    });
-    res.status(201).json(await state(user));
-  }));
 
   router.post('/pets/care', web(async (req, res, user) => {
     const action = req.body?.action;
@@ -256,7 +245,7 @@ export default function petsHub(router, { database }, options) {
   const playersPet = async (trx, uuid) => {
     const user = await member(trx, uuid);
     const pet = await trx('family_pets').where({ user_id: user.id }).forUpdate().first();
-    if (!pet) failure(404, 'Adopt a pet at fam.xgold.tech/pets first.');
+    if (!pet?.species) failure(404, 'You have no pet yet.');
     return settle(trx, pet);
   };
 
@@ -269,7 +258,7 @@ export default function petsHub(router, { database }, options) {
       const pet = await settle(database, row);
       pets.push({
         ...view(pet), owners: [row.mc_java_uuid, row.mc_bedrock_uuid].filter(Boolean),
-        foods: RULES.species[pet.species].foods, favorite: RULES.species[pet.species].favorite,
+        foods: RULES.species[pet.species]?.foods || [], favorite: RULES.species[pet.species]?.favorite || '',
         home: pet.world ? { world: pet.world, x: pet.x, y: pet.y, z: pet.z } : null,
         away: pet.away_since ? { x: pet.away_x, z: pet.away_z } : null,
       });
@@ -278,29 +267,60 @@ export default function petsHub(router, { database }, options) {
     res.json({ pets, commands: commands.map(c => ({ ...c, args: json(c.args) })) });
   }));
 
+  // A placed !pet barrel. The row is the player's space, with or without a pet in it yet.
   router.post('/pets/server/claim', plugin(async (req, res) => {
     const { uuid, world } = req.body || {}, x = int(req.body?.x), y = int(req.body?.y, 2000), z = int(req.body?.z);
     if (typeof world !== 'string' || !/^[A-Za-z0-9_./-]{1,64}$/.test(world) || x === null || y === null || z === null) failure(400, 'Bad position.');
     const result = await database.transaction(async trx => {
-      const pet = await playersPet(trx, uuid);
-      if (pet.away_since) failure(409, `Bring ${pet.name} home first.`);
-      const others = await trx('family_pets').where({ world }).whereNot({ id: pet.id });
-      if (others.some(o => Math.abs(o.x - x) < 9 && Math.abs(o.z - z) < 9 && Math.abs(o.y - y) < 7)) failure(409, 'That overlaps another pet room. Move a little further away.');
+      const user = await member(trx, uuid), now = new Date(clock());
+      let pet = await trx('family_pets').where({ user_id: user.id }).forUpdate().first();
+      if (pet?.species) pet = await settle(trx, pet);
+      if (pet?.away_since) failure(409, `Bring ${pet.name} home first.`);
+      const others = await trx('family_pets').where({ world });
+      if (others.some(o => o.user_id !== user.id && Math.abs(o.x - x) < 9 && Math.abs(o.z - z) < 9 && Math.abs(o.y - y) < 7)) failure(409, 'That overlaps another pet space. Move a little further away.');
       const patch = { world, x, y, z, room: null, barrel: JSON.stringify([]) };
-      // The seven-day clock starts when the pet first has a home.
-      if (!pet.world) Object.assign(patch, statsAt(pet, clock()), { stats_at: new Date(clock()), last_care_at: new Date(clock()) });
-      await trx('family_pets').where({ id: pet.id }).update(patch);
-      return { pet: pet.id, name: pet.name };
+      if (!pet) {
+        [pet] = await trx('family_pets').insert({ user_id: user.id, ...patch, hunger: 70, hygiene: 70, happiness: 70, energy: 100, stats_at: now, last_care_at: now }).returning('*');
+      } else {
+        // A pet that had no home gets a fresh seven days.
+        if (!pet.world) Object.assign(patch, statsAt(pet, clock()), { stats_at: now, last_care_at: now });
+        await trx('family_pets').where({ id: pet.id }).update(patch);
+      }
+      return { pet: pet.id, name: pet.name || null };
     });
     res.json(result);
   }));
 
+  // A name-tagged animal in an empty space becomes that player's pet.
+  router.post('/pets/server/adopt', plugin(async (req, res) => {
+    const { uuid, variant, adult } = req.body || {};
+    const species = own(RULES.species, req.body?.species) && req.body.species, petName = name(req.body?.name);
+    if (!species || !petName) failure(400, 'That animal can’t be a pet.');
+    if (variant != null && !/^[a-z0-9_:]{1,64}$/.test(variant)) failure(400, 'Bad variant.');
+    const result = await database.transaction(async trx => {
+      const user = await member(trx, uuid), now = new Date(clock());
+      const pet = await trx('family_pets').where({ user_id: user.id }).forUpdate().first();
+      if (!pet?.world) failure(409, 'Place your !pet barrel first.');
+      if (pet.species) failure(409, `You already have ${pet.name}.`);
+      await trx('family_pets').where({ id: pet.id }).update({
+        species, name: petName, variant: variant || null, personality: RULES.personalities[randomInt(RULES.personalities.length)],
+        hunger: 70, hygiene: 70, happiness: 70, energy: 100, stats_at: now, last_care_at: now,
+        care_days: adult ? RULES.adultAfterCareDays : 0, // a grown animal stays grown
+      });
+      return { message: `${petName} is your pet now.` };
+    });
+    res.status(201).json(result);
+  }));
+
   router.post('/pets/server/unclaim', plugin(async (req, res) => {
     const result = await database.transaction(async trx => {
-      const pet = await playersPet(trx, req.body?.uuid);
+      const user = await member(trx, req.body?.uuid);
+      let pet = await trx('family_pets').where({ user_id: user.id }).forUpdate().first();
+      if (!pet) failure(404, 'You have no pet space.');
+      if (pet.species) pet = await settle(trx, pet);
       if (pet.away_since) failure(409, `Bring ${pet.name} home first.`);
       await trx('family_pets').where({ id: pet.id }).update({ world: null, x: null, y: null, z: null, room: null, barrel: JSON.stringify([]) });
-      return { name: pet.name };
+      return { name: pet.name || null };
     });
     res.json(result);
   }));

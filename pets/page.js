@@ -66,7 +66,7 @@
     state = null; built = '';
     $('title').textContent = 'Family Pets';
     $('lead').textContent = 'A pet that lives in your Minecraft world.';
-    $('game').hidden = $('adopt').hidden = true;
+    $('game').hidden = $('setup').hidden = true;
     $('gate-card').hidden = false;
     $('gate-title').textContent = title;
     $('gate-text').textContent = text;
@@ -81,9 +81,11 @@
     if (next.status === 'closed') return gate('Coming soon.', 'Family Pets is being playtested.');
     if (next.status === 'unlinked') return gate('Link Minecraft first.', 'Add your Java or Bedrock account on the Minecraft page, under Join.', 'link');
     $('gate-card').hidden = true;
-    $('adopt').hidden = next.status !== 'new';
-    $('game').hidden = next.status !== 'ok';
-    if (next.status === 'new') return adoptForm();
+    $('setup').hidden = next.status !== 'new';
+    $('game').hidden = next.status === 'new';
+    $('care').hidden = next.status !== 'ok';
+    if (next.status === 'new') return setup(next);
+    if (next.status === 'waiting') return waiting(next);
     const { pet } = next;
     $('title').textContent = pet.name + '.';
     $('lead').textContent = `Your ${pet.personality} ${pet.adult ? '' : 'baby '}${next.rules.species[pet.species].label.toLowerCase()}. ${mood(pet)}`;
@@ -141,8 +143,8 @@
     const note = $('stage-note'), { pet } = next;
     let text = '';
     if (next.away) text = `${pet.name} ran away. Search around x ${next.away.x}, z ${next.away.z} with ${words(next.rules.species[pet.species].favorite).toLowerCase()} in hand.`;
-    else if (!next.home) text = `${pet.name} needs a room. In Minecraft, place a barrel, look at it and type /pet claim.`;
-    else if (!next.room) text = 'Visit your room in Minecraft once so it can appear here.';
+    else if (!next.home) text = `${pet.name} needs a home. Place your !pet barrel again.`;
+    else if (!next.room) text = 'Visit your space in Minecraft once so it can appear here.';
     note.textContent = text;
     note.hidden = !text;
     $('barrel-line').textContent = !next.home ? '' : !next.serverOnline ? 'The Minecraft server is offline. Walks and baths still work.'
@@ -189,17 +191,23 @@
     }));
   }
 
-  function adoptForm() {
+  function setup(next) {
     $('title').textContent = 'Family Pets';
     $('lead').textContent = 'A pet that lives in your Minecraft world.';
-    const list = $('species');
-    if (list.children.length) return;
-    Object.entries(state.rules.species).forEach(([id, species], i) => {
-      const label = node('label'), input = node('input');
-      input.type = 'radio'; input.name = 'species'; input.value = id; input.checked = !i;
-      label.append(input, node('span', species.label));
-      list.append(label);
-    });
+    $('animals').textContent = `Animals that can be pets: ${Object.values(next.rules.species).map(s => s.label.toLowerCase()).join(', ')}.`;
+    built = '';
+  }
+
+  // The barrel is down and the space is drawn; no animal has been brought in yet.
+  function waiting(next) {
+    $('title').textContent = 'Your space is ready.';
+    $('lead').textContent = 'Bring in a name-tagged animal.';
+    $('stage').setAttribute('aria-label', 'Your pet space, with no pet yet.');
+    $('stage-note').hidden = !!next.room;
+    $('stage-note').textContent = 'Visit your space in Minecraft once so it can appear here.';
+    $('barrel-line').textContent = next.serverOnline ? '' : 'The Minecraft server is offline.';
+    spots = [];
+    built = '';
   }
 
   // ---- The canvas -----------------------------------------------------------------------------
@@ -233,6 +241,7 @@
     const dt = Math.min(0.1, (time - last) / 1000);
     if (dt < 1 / 40) return;
     last = time;
+    if (state?.status === 'waiting') { window.petDraw.render($('stage'), { room: state.room, turns, pet: null }); return; }
     if (state?.status !== 'ok' || !spot) return;
     const { pet } = state, size = (pet.adult ? 1.7 : 1.2);
     const extras = [];
@@ -300,11 +309,6 @@
 
   // ---- Wiring ---------------------------------------------------------------------------------
   $('signin').addEventListener('click', () => window.familyAccount.show());
-  $('adopt').addEventListener('submit', e => {
-    e.preventDefault();
-    const data = new FormData(e.currentTarget);
-    act('/pets/adopt', { species: data.get('species'), name: data.get('name') });
-  });
   $('turn').addEventListener('click', () => { turns = (turns + 1) % 4; });
   $('bathe').addEventListener('click', () => {
     if (state.pet.stats.hygiene >= 90) return say(`${state.pet.name} is already clean.`, true);

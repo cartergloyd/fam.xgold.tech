@@ -12,19 +12,27 @@ import org.bukkit.Color;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
+import org.bukkit.Registry;
 import org.bukkit.World;
 import org.bukkit.attribute.Attribute;
 import org.bukkit.block.Barrel;
 import org.bukkit.block.Block;
-import org.bukkit.command.Command;
-import org.bukkit.command.CommandSender;
-import org.bukkit.command.ConsoleCommandSender;
+import org.bukkit.entity.AbstractHorse;
 import org.bukkit.entity.Ageable;
 import org.bukkit.entity.Breedable;
+import org.bukkit.entity.Cat;
+import org.bukkit.entity.ChestedHorse;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.EntityType;
+import org.bukkit.entity.Fox;
+import org.bukkit.entity.Frog;
+import org.bukkit.entity.Horse;
+import org.bukkit.entity.Llama;
 import org.bukkit.entity.Mob;
+import org.bukkit.entity.Parrot;
 import org.bukkit.entity.Player;
+import org.bukkit.entity.Rabbit;
+import org.bukkit.entity.Wolf;
 import org.bukkit.event.Cancellable;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
@@ -33,6 +41,7 @@ import org.bukkit.event.block.Action;
 import org.bukkit.event.block.BlockBreakEvent;
 import org.bukkit.event.block.BlockBurnEvent;
 import org.bukkit.event.block.BlockExplodeEvent;
+import org.bukkit.event.block.BlockPlaceEvent;
 import org.bukkit.event.entity.EntityDamageEvent;
 import org.bukkit.event.entity.EntityEnterLoveModeEvent;
 import org.bukkit.event.entity.EntityExplodeEvent;
@@ -52,6 +61,9 @@ import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
+import io.papermc.paper.registry.RegistryAccess;
+import io.papermc.paper.registry.RegistryKey;
+import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.persistence.PersistentDataContainer;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.plugin.java.JavaPlugin;
@@ -76,6 +88,10 @@ import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.BiConsumer;
 
 /**
+ * No commands: a barrel renamed "!pet" marks a space when it is placed (the floor is the 9x9 one block
+ * above it, with five blocks of room above that), and a name-tagged animal brought into an empty space
+ * becomes that player's pet.
+ *
  * The Minecraft half of Family Pets. The family API is the record and owns the rules; this plugin
  * shows each pet as a mob in its room, reports the room and barrel, carries out barrel actions the
  * website asked for, and passes in-game care to the API.
@@ -84,7 +100,9 @@ import java.util.function.BiConsumer;
  * duplicates or leftovers.
  */
 public final class FamilyPets extends JavaPlugin implements Listener {
-    private static final int RADIUS = 4, HEIGHT = 7;
+    // The space, counted up from the barrel: the floor one block above it, then five blocks of room.
+    private static final int RADIUS = 4, FLOOR = 1, CEILING = 6;
+    private static final String BARREL_NAME = "!pet";
     private final Gson gson = new Gson();
     private final HttpClient http = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1)
             .connectTimeout(Duration.ofSeconds(5)).build();
@@ -98,6 +116,8 @@ public final class FamilyPets extends JavaPlugin implements Listener {
     private final Map<String, String> sentRooms = new HashMap<>();
     private final Set<String> running = new HashSet<>();
     private final Set<String> caring = new HashSet<>();
+    private final Set<String> adopting = new HashSet<>();
+    private final Map<UUID, Long> refused = new HashMap<>(); // animals that can't be adopted yet, and when to look again
     private String apiUrl, secret;
     private boolean polling, reachable = true;
     private long ticks;
@@ -160,6 +180,7 @@ public final class FamilyPets extends JavaPlugin implements Listener {
         }
         if (ticks % 3 == 0) mobs.forEach(this::wander);
         if (ticks % 5 == 0) pets.values().forEach(this::sendRoom);
+        pets.values().forEach(this::lookForNewPet);
     }
 
     private void sync(JsonObject state) {
@@ -195,7 +216,7 @@ public final class FamilyPets extends JavaPlugin implements Listener {
     private void showMob(JsonObject pet) {
         String id = text(pet, "id");
         Block home = home(pet);
-        if (home == null) {
+        if (home == null || text(pet, "species").isEmpty()) {
             removeMob(id);
             return;
         }
@@ -219,6 +240,7 @@ public final class FamilyPets extends JavaPlugin implements Listener {
             mob.getPersistentDataContainer().set(petKey, PersistentDataType.STRING, id);
             // No goals of its own: a pet does not flee, follow, hunt or eat. The plugin walks it about.
             Bukkit.getMobGoals().removeAllGoals(mob);
+            applyVariant(mob, text(pet, "variant"));
             mobs.put(id, mob);
             mobAway.put(id, away);
         }
@@ -239,7 +261,7 @@ public final class FamilyPets extends JavaPlugin implements Listener {
         }
         Location at = mob.getLocation();
         if (!away && (!at.getWorld().equals(world) || Math.abs(at.getX() - home.getX() - 0.5) > RADIUS + 0.6
-                || Math.abs(at.getZ() - home.getZ() - 0.5) > RADIUS + 0.6 || at.getY() < home.getY() - 2 || at.getY() > home.getY() + HEIGHT)) {
+                || Math.abs(at.getZ() - home.getZ() - 0.5) > RADIUS + 0.6 || at.getY() < home.getY() + FLOOR + 0.5 || at.getY() > home.getY() + CEILING + 2)) {
             mob.teleport(roomSpot(home));
         }
     }
@@ -249,12 +271,12 @@ public final class FamilyPets extends JavaPlugin implements Listener {
                 && feet.getRelative(0, 1, 0).isPassable() && !feet.getRelative(0, 1, 0).isLiquid();
     }
 
-    /** A random standable place inside the room, or on top of the barrel when there is none. */
+    /** A random standable place inside the space, or the middle of its floor when there is none. */
     private Location roomSpot(Block barrel) {
         List<Block> spots = new ArrayList<>();
         for (int dx = -RADIUS; dx <= RADIUS; dx++) {
             for (int dz = -RADIUS; dz <= RADIUS; dz++) {
-                for (int dy = 0; dy <= 2; dy++) {
+                for (int dy = FLOOR + 1; dy <= FLOOR + 3; dy++) {
                     Block feet = barrel.getRelative(dx, dy, dz);
                     if (canStand(feet)) {
                         spots.add(feet);
@@ -263,7 +285,7 @@ public final class FamilyPets extends JavaPlugin implements Listener {
                 }
             }
         }
-        Block spot = spots.isEmpty() ? barrel.getRelative(0, 1, 0) : spots.get(ThreadLocalRandom.current().nextInt(spots.size()));
+        Block spot = spots.isEmpty() ? barrel.getRelative(0, FLOOR + 1, 0) : spots.get(ThreadLocalRandom.current().nextInt(spots.size()));
         return spot.getLocation().add(0.5, 0, 0.5);
     }
 
@@ -290,6 +312,129 @@ public final class FamilyPets extends JavaPlugin implements Listener {
         if (pet == null || away(pet) || !mob.isValid() || ThreadLocalRandom.current().nextBoolean()) return;
         Block home = home(pet);
         if (home != null) mob.getPathfinder().moveTo(roomSpot(home), 1.0);
+    }
+
+    // ---- A new pet ------------------------------------------------------------------------------
+
+    private static final Set<EntityType> SPECIES = Set.of(EntityType.RABBIT, EntityType.CAT, EntityType.WOLF, EntityType.FOX,
+            EntityType.PARROT, EntityType.HORSE, EntityType.FROG, EntityType.CAMEL, EntityType.LLAMA, EntityType.TURTLE, EntityType.ARMADILLO);
+
+    /** In a space with no pet yet, the first name-tagged animal becomes the owner's. */
+    private void lookForNewPet(JsonObject pet) {
+        String id = text(pet, "id");
+        Block barrel = home(pet);
+        if (barrel == null || !text(pet, "species").isEmpty() || adopting.contains(id) || !barrel.getWorld().isChunkLoaded(barrel.getX() >> 4, barrel.getZ() >> 4)) return;
+        BoundingBox space = new BoundingBox(barrel.getX() - RADIUS, barrel.getY() + FLOOR, barrel.getZ() - RADIUS,
+                barrel.getX() + RADIUS + 1, barrel.getY() + CEILING + 1, barrel.getZ() + RADIUS + 1);
+        for (Entity entity : barrel.getWorld().getNearbyEntities(space)) {
+            if (!(entity instanceof Mob mob) || !SPECIES.contains(mob.getType()) || mob.customName() == null || petId(mob) != null) continue;
+            if (mob.getPassengers().stream().anyMatch(passenger -> passenger instanceof Player)) continue;
+            if (refused.getOrDefault(mob.getUniqueId(), 0L) > ticks) continue;
+            adopt(pet, mob);
+            return;
+        }
+    }
+
+    /** Saddles, armor and chests stay on the animal until a player takes them off: adopting would destroy them. */
+    private static boolean wearsGear(Mob mob) {
+        if (mob instanceof ChestedHorse horse && horse.isCarryingChest()) return true;
+        if (mob instanceof AbstractHorse horse && !horse.getInventory().isEmpty()) return true;
+        for (EquipmentSlot slot : EquipmentSlot.values()) {
+            if (slot == EquipmentSlot.HAND || slot == EquipmentSlot.OFF_HAND || !mob.canUseEquipmentSlot(slot)) continue;
+            if (!mob.getEquipment().getItem(slot).isEmpty()) return true;
+        }
+        return false;
+    }
+
+    private void adopt(JsonObject pet, Mob mob) {
+        String id = text(pet, "id"), name = PlainTextComponentSerializer.plainText().serialize(mob.customName());
+        String owner = pet.getAsJsonArray("owners").get(0).getAsString();
+        if (wearsGear(mob)) {
+            refused.put(mob.getUniqueId(), ticks + 15);
+            tell(pet, "Take the saddle, armor or chest off " + name + " and they can be your pet.");
+            return;
+        }
+        adopting.add(id);
+        JsonObject body = new JsonObject();
+        body.addProperty("uuid", owner);
+        body.addProperty("species", mob.getType().getKey().getKey());
+        body.addProperty("name", name);
+        body.addProperty("variant", variantOf(mob));
+        body.addProperty("adult", !(mob instanceof Ageable ageable) || ageable.isAdult());
+        api("/pets/server/adopt", body, (ok, json) -> {
+            adopting.remove(id);
+            if (!ok) {
+                refused.put(mob.getUniqueId(), ticks + 15);
+                tell(pet, text(json, "error"));
+                return;
+            }
+            // The database has the pet now; the animal that walked in is replaced by the managed one.
+            if (mob.isValid()) {
+                if (mob.isLeashed()) {
+                    mob.setLeashHolder(null);
+                    mob.getWorld().dropItem(mob.getLocation(), new ItemStack(Material.LEAD));
+                }
+                for (EquipmentSlot slot : List.of(EquipmentSlot.HAND, EquipmentSlot.OFF_HAND)) {
+                    ItemStack held = mob.canUseEquipmentSlot(slot) ? mob.getEquipment().getItem(slot) : null;
+                    if (held != null && !held.isEmpty()) mob.getWorld().dropItem(mob.getLocation(), held);
+                }
+                mob.getWorld().spawnParticle(org.bukkit.Particle.HEART, mob.getLocation().add(0, 1, 0), 10, 0.5, 0.4, 0.5);
+                mob.remove();
+            }
+            tell(pet, text(json, "message") + " See them at fam.xgold.tech/pets");
+        });
+    }
+
+    private void tell(JsonObject pet, String message) {
+        for (JsonElement owner : pet.getAsJsonArray("owners")) {
+            Player player = Bukkit.getPlayer(UUID.fromString(owner.getAsString()));
+            if (player != null) say(player, message);
+        }
+    }
+
+    private static <T extends org.bukkit.Keyed> T registered(RegistryKey<T> key, String name) {
+        Registry<T> registry = RegistryAccess.registryAccess().getRegistry(key);
+        return registry.get(NamespacedKey.minecraft(name));
+    }
+
+    /** The colouring that tells one animal of a kind from another, so the pet looks like the one brought in. */
+    private static String variantOf(Mob mob) {
+        String variant = switch (mob) {
+            case Rabbit rabbit -> rabbit.getRabbitType().name();
+            case Cat cat -> cat.getCatType().getKey().getKey();
+            case Fox fox -> fox.getFoxType().name();
+            case Wolf wolf -> wolf.getVariant().getKey().getKey();
+            case Parrot parrot -> parrot.getVariant().name();
+            case Horse horse -> horse.getColor().name() + ":" + horse.getStyle().name();
+            case Llama llama -> llama.getColor().name();
+            case Frog frog -> frog.getVariant().getKey().getKey();
+            default -> null;
+        };
+        return variant == null ? null : variant.toLowerCase(Locale.ROOT);
+    }
+
+    private void applyVariant(Mob mob, String variant) {
+        if (variant.isEmpty()) return;
+        String upper = variant.toUpperCase(Locale.ROOT);
+        try {
+            switch (mob) {
+                case Rabbit rabbit -> rabbit.setRabbitType(Rabbit.Type.valueOf(upper));
+                case Cat cat -> cat.setCatType(registered(RegistryKey.CAT_VARIANT, variant));
+                case Fox fox -> fox.setFoxType(Fox.Type.valueOf(upper));
+                case Wolf wolf -> wolf.setVariant(registered(RegistryKey.WOLF_VARIANT, variant));
+                case Parrot parrot -> parrot.setVariant(Parrot.Variant.valueOf(upper));
+                case Horse horse -> {
+                    String[] part = upper.split(":");
+                    horse.setColor(Horse.Color.valueOf(part[0]));
+                    horse.setStyle(Horse.Style.valueOf(part[1]));
+                }
+                case Llama llama -> llama.setColor(Llama.Color.valueOf(upper));
+                case Frog frog -> frog.setVariant(registered(RegistryKey.FROG_VARIANT, variant));
+                default -> { }
+            }
+        } catch (RuntimeException error) {
+            getLogger().warning("Could not give a pet its colouring (" + variant + "): " + error.getMessage());
+        }
     }
 
     // ---- What the website sees ------------------------------------------------------------------
@@ -323,7 +468,7 @@ public final class FamilyPets extends JavaPlugin implements Listener {
     private JsonObject room(Block barrel) {
         Map<String, Integer> index = new HashMap<>();
         JsonArray palette = new JsonArray(), cells = new JsonArray();
-        for (int dy = -1; dy < HEIGHT - 1; dy++) {
+        for (int dy = FLOOR; dy <= CEILING; dy++) {
             for (int dz = -RADIUS; dz <= RADIUS; dz++) {
                 for (int dx = -RADIUS; dx <= RADIUS; dx++) {
                     Block block = barrel.getRelative(dx, dy, dz);
@@ -407,7 +552,7 @@ public final class FamilyPets extends JavaPlugin implements Listener {
         if (pet == null || !running.add(id)) return;
         Block block = home(pet);
         if (block == null) {
-            report(id, false, "Claim a barrel first.", null);
+            report(id, false, "Place your !pet barrel first.", null);
             return;
         }
         block.getWorld().getChunkAtAsync(block.getX() >> 4, block.getZ() >> 4).thenAccept(chunk -> {
@@ -423,7 +568,7 @@ public final class FamilyPets extends JavaPlugin implements Listener {
     private void carryOut(String id, JsonObject command, JsonObject pet, Block block) {
         Barrel barrel = barrelAt(block);
         if (barrel == null) {
-            report(id, false, "The pet barrel is gone. Claim a new one.", null);
+            report(id, false, "The pet barrel is gone. Place a new !pet barrel.", null);
             return;
         }
         Inventory inventory = barrel.getInventory();
@@ -569,7 +714,7 @@ public final class FamilyPets extends JavaPlugin implements Listener {
         JsonObject stats = pet.getAsJsonObject("stats");
         say(player, text(pet, "name") + " · Food " + stats.get("hunger").getAsInt() + " · Clean " + stats.get("hygiene").getAsInt()
                 + " · Happy " + stats.get("happiness").getAsInt() + " · Energy " + stats.get("energy").getAsInt());
-        say(player, "Eats " + words(text(pet, "favorite")) + " (favorite). Brush to bathe. More at fam.xgold.tech/pets");
+        say(player, "Favorite food: " + words(text(pet, "favorite")) + ". Brush to bathe. More at fam.xgold.tech/pets");
     }
 
     @EventHandler(ignoreCancelled = true)
@@ -624,9 +769,20 @@ public final class FamilyPets extends JavaPlugin implements Listener {
     public void onOpen(PlayerInteractEvent event) {
         if (event.getAction() != Action.RIGHT_CLICK_BLOCK || event.getClickedBlock() == null) return;
         List<String> owners = barrelOwners(event.getClickedBlock());
-        if (owners == null || owners.contains(event.getPlayer().getUniqueId().toString())) return;
-        event.setCancelled(true);
-        say(event.getPlayer(), "That is someone's pet barrel.");
+        if (owners == null) return;
+        Player player = event.getPlayer();
+        if (!owners.contains(player.getUniqueId().toString())) {
+            event.setCancelled(true);
+            say(player, "That is someone's pet barrel.");
+            return;
+        }
+        // Opening your own barrel while the pet is missing says where to look.
+        JsonObject pet = pets.values().stream().filter(p -> owns(p, player.getUniqueId())).findFirst().orElse(null);
+        if (pet != null && away(pet)) {
+            JsonObject spot = pet.getAsJsonObject("away");
+            say(player, text(pet, "name") + " ran away! Look around x " + near(spot, "x") + ", z " + near(spot, "z")
+                    + " and offer " + words(text(pet, "favorite")) + ".");
+        }
     }
 
     @EventHandler(ignoreCancelled = true)
@@ -676,89 +832,53 @@ public final class FamilyPets extends JavaPlugin implements Listener {
         if (pet != null) getServer().getScheduler().runTask(this, () -> sendRoom(pet));
     }
 
-    // ---- /pet ------------------------------------------------------------------------------------
+    // ---- Placing a !pet barrel ------------------------------------------------------------------
 
-    @Override
-    public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
-        String action = args.length == 0 ? "stats" : args[0].toLowerCase(Locale.ROOT);
-        // The console form names the barrel and the player, for setup and testing without a client.
-        if (action.equals("claim") && sender instanceof ConsoleCommandSender && args.length == 6) {
-            World world = Bukkit.getWorld(args[1]);
-            if (world == null) return false;
-            claim(sender, UUID.fromString(args[5]), world.getBlockAt(Integer.parseInt(args[2]), Integer.parseInt(args[3]), Integer.parseInt(args[4])));
-            return true;
-        }
-        if (!(sender instanceof Player player)) {
-            sender.sendMessage("pet claim <world> <x> <y> <z> <player uuid>");
-            return true;
-        }
-        JsonObject pet = pets.values().stream().filter(p -> owns(p, player.getUniqueId())).findFirst().orElse(null);
-        switch (action) {
-            case "claim" -> {
-                Block block = player.getTargetBlockExact(5);
-                if (block == null || block.getType() != Material.BARREL) say(player, "Look at a barrel, then type /pet claim.");
-                else claim(player, player.getUniqueId(), block);
-            }
-            case "unclaim" -> {
-                Block home = pet == null ? null : home(pet);
-                if (home == null) say(player, "You have no pet room to give up.");
-                else unclaim(player.getUniqueId(), player, home);
-            }
-            case "stats" -> {
-                if (pet == null) say(player, "Adopt a pet at fam.xgold.tech/pets first.");
-                else if (away(pet)) {
-                    JsonObject spot = pet.getAsJsonObject("away");
-                    say(player, text(pet, "name") + " ran away! Look around x " + near(spot, "x") + ", z " + near(spot, "z")
-                            + " and offer " + words(text(pet, "favorite")) + ".");
-                } else {
-                    describe(player, pet);
-                    if (home(pet) == null) say(player, "No room yet: look at a barrel and type /pet claim.");
-                }
-            }
-            default -> say(player, "/pet claim · /pet stats · /pet unclaim");
-        }
-        return true;
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onPlace(BlockPlaceEvent event) {
+        ItemMeta meta = event.getItemInHand().getItemMeta();
+        if (event.getBlockPlaced().getType() != Material.BARREL || meta == null || !meta.hasDisplayName()) return;
+        if (!PlainTextComponentSerializer.plainText().serialize(meta.displayName()).trim().equalsIgnoreCase(BARREL_NAME)) return;
+        claim(event.getPlayer(), event.getBlockPlaced());
     }
 
     private static int near(JsonObject spot, String axis) {
         return Math.round(spot.get(axis).getAsInt() / 25f) * 25;
     }
 
-    private void claim(CommandSender sender, UUID player, Block block) {
-        List<String> owners = barrelOwners(block);
-        if (block.getType() != Material.BARREL || owners != null && !owners.contains(player.toString())) {
-            say(sender, block.getType() == Material.BARREL ? "That is someone else's pet barrel." : "That is not a barrel.");
-            return;
-        }
+    private void claim(Player player, Block block) {
+        UUID uuid = player.getUniqueId();
         JsonObject body = new JsonObject();
-        body.addProperty("uuid", player.toString());
+        body.addProperty("uuid", uuid.toString());
         body.addProperty("world", block.getWorld().getName());
         body.addProperty("x", block.getX());
         body.addProperty("y", block.getY());
         body.addProperty("z", block.getZ());
-        Block old = pets.values().stream().filter(p -> owns(p, player)).findFirst().map(this::home).orElse(null);
+        Block old = pets.values().stream().filter(p -> owns(p, uuid)).findFirst().map(this::home).orElse(null);
         api("/pets/server/claim", body, (ok, json) -> {
             if (!ok) {
-                say(sender, text(json, "error"));
+                say(player, text(json, "error"));
                 return;
             }
             if (old != null && !old.equals(block)) untag(old);
             Barrel barrel = barrelAt(block);
             if (barrel != null) {
                 barrel.getPersistentDataContainer().set(petKey, PersistentDataType.STRING, text(json, "pet"));
-                barrel.getPersistentDataContainer().set(ownersKey, PersistentDataType.STRING, player.toString());
+                barrel.getPersistentDataContainer().set(ownersKey, PersistentDataType.STRING, uuid.toString());
             }
             sentRooms.remove(text(json, "pet"));
-            say(sender, "This is " + text(json, "name") + "'s room now: 9×9 around the barrel.");
+            String name = text(json, "name");
+            say(player, "Pet space ready: a 9×9 floor one block above the barrel, five blocks high. "
+                    + (name.isEmpty() ? "Now bring in a name-tagged animal." : name + " is moving in."));
         });
     }
 
-    private void unclaim(UUID player, CommandSender sender, Block block) {
+    private void unclaim(UUID player, Player sender, Block block) {
         JsonObject body = new JsonObject();
         body.addProperty("uuid", player.toString());
         api("/pets/server/unclaim", body, (ok, json) -> {
             if (ok) untag(block);
-            say(sender, ok ? text(json, "name") + "'s room is given up. Claim a barrel to make a new one." : text(json, "error"));
+            say(sender, ok ? "Pet space removed. Place your !pet barrel again to make a new one." : text(json, "error"));
         });
     }
 
@@ -789,7 +909,7 @@ public final class FamilyPets extends JavaPlugin implements Listener {
         return id.replace('_', ' ');
     }
 
-    private static void say(CommandSender sender, String message) {
+    private static void say(Player sender, String message) {
         sender.sendMessage(Component.text("[Pets] ", NamedTextColor.GOLD).append(Component.text(message, NamedTextColor.WHITE)));
     }
 }
