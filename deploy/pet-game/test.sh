@@ -6,7 +6,7 @@ cd "$(dirname "$0")"
 DB=pets_scratch
 pg() { docker exec -i gold-platform-postgres sh -c 'psql -q -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$0"' "$1"; }
 work=$(mktemp -d)
-cp pets.js pets-rules.json behavior.js behaviors.json ../family-hub/hub-session.js package.json test/harness.mjs test/api.mjs "$work/"
+cp pets.js pets-rules.json behavior.js behaviors.json bond.js training.js ../family-hub/hub-session.js package.json test/harness.mjs test/api.mjs "$work/"
 chmod -R a+rX "$work"
 echo "DROP DATABASE IF EXISTS $DB; CREATE DATABASE $DB;" | pg postgres
 trap 'echo "DROP DATABASE IF EXISTS $DB WITH (FORCE);" | pg postgres; rm -rf "$work"' EXIT

@@ -135,6 +135,50 @@ now = first.until + 1;
 assert.notEqual((await me()).pet.doing.until, first.until);
 ok(await call('POST', '/pets/server/care', bot, { uuid, action: 'pet' }));
 
+// Water, tricks, other people, furniture and repeats
+later(30);
+ok(await call('POST', '/pets/care', web(carter), { action: 'water' }));
+assert.equal((await me()).pet.stats.thirst, 100);
+const rid = '22222222-2222-4222-8222-222222222222';
+later(1);
+const once = ok(await call('POST', '/pets/care', web(carter), { action: 'pet', requestId: rid }));
+const bond = once.state.pet.friendship, version = once.state.pet.version;
+const again = ok(await call('POST', '/pets/care', web(carter), { action: 'pet', requestId: rid }));
+assert.equal(again.state.pet.version, version, 'the same request is applied once');
+await database('family_pets').where({ id }).update({ tricks: JSON.stringify({}) });
+no(await call('POST', '/pets/train', web(carter), { trick: 'dig' }), 409, /hasn't shown/);
+await database('family_pets').where({ id }).update({ tricks: JSON.stringify({ spin: { proficiency: 0, tries: 0, successes: 0 } }) });
+const tried = ok(await call('POST', '/pets/train', web(carter), { trick: 'spin' }));
+assert.equal(tried.state.pet.tricks[0].tries, 1);
+assert.ok(tried.state.pet.tricks[0].proficiency > 0);
+assert.equal(tried.state.pet.doing.id, 'trick:spin');
+later(1);
+ok(await call('POST', '/pets/server/cue', bot, { uuid, word: 'Spin' }));
+no(await call('POST', '/pets/server/cue', bot, { uuid, word: 'banana' }), 400);
+now += 120000;
+ok(await call('GET', `/pets/server/state?scared=${id}`, bot));
+assert.match((await me()).pet.doing.id, /shelter|reassure/);
+assert.ok(bond >= 0);
+const friend = '33333333-3333-4333-8333-333333333333';
+ok(await call('POST', '/pets/server/met', bot, { uuid: friend, pet: id, kind: 'stroke', who: 'Ann' }));
+assert.equal((await me()).pet.relations.find(r => r.name === 'Ann').affinity, 1);
+const trust = (await me()).pet.trust;
+now += 120000;
+ok(await call('POST', '/pets/server/met', bot, { uuid: friend, pet: id, kind: 'hit', who: 'Ann' }));
+assert.ok((await me()).pet.trust < trust);
+no(await call('POST', '/pets/place', web(carter), { item: 'hat', x: 1, z: 1 }), 400);
+no(await call('POST', '/pets/place', web(carter), { item: 'lamp', x: 1, z: 1 }), 409, /Buy it/);
+await database('family_pets').where({ id }).update({ barrel: JSON.stringify([{ id: 'shop:lamp', count: 1 }]) });
+await pending();
+ok(await call('POST', '/pets/place', web(carter), { item: 'lamp', x: 1, z: 2 }), 202);
+[command] = await pending();
+assert.equal(command.type, 'place'); assert.equal(command.args.dx, -3); assert.equal(command.args.dz, -2);
+ok(await report(command.id, true, []));
+// A long absence stops at the floor
+await database('family_pets').where({ id }).update({ stats_at: new Date(now - 500 * 3600000) });
+assert.equal((await me()).pet.stats.thirst, RULES.statFloor);
+await database('family_pets').where({ id }).update({ stats_at: new Date(now), last_care_at: new Date(now) });
+
 // Unclaim
 ok(await call('POST', '/pets/server/unclaim', bot, { uuid }));
 assert.equal((await me()).home, null); assert.equal((await me()).status, 'ok');

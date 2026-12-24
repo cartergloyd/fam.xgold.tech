@@ -134,6 +134,16 @@ Mini-games, more than one pet, visiting other people's rooms.
 
 ## Personality and behavior
 
-`behavior.js` chooses what each pet does, from `behaviors.json`. It knows nothing about Minecraft or the web: both are sent the same behavior (`move`, `pose`, `fx`, `look`, `line`) and act it out. An empty hand pets your pet.
+| File | Holds |
+|---|---|
+| `behaviors.json` | Personalities, behaviors per species, tricks, and every rate |
+| `behavior.js` | Traits, emotion, priorities and the weighted choice |
+| `bond.js` | Friendship, trust, relationships, memory, personality drift, collectibles |
+| `training.js` | Noticing, practicing, rewarding and mastering tricks |
+| `pets.js` | Needs, database, web and plugin routes |
+
+The engines know nothing about Minecraft or the web: both are sent the same behavior (`move`, `pose`, `fx`, `look`, `line`) and act it out.
+
+In game: empty hand strokes, water bucket gives a drink, say a trick's name to practice it.
 
 `node simulate.mjs [species] [friendship]` prints how each personality spends its time.

@@ -2,7 +2,9 @@
 // /pets/* is for the signed-in website, /pets/server/* for the FamilyPets Minecraft plugin (shared secret).
 import { existsSync, readFileSync } from 'node:fs';
 import { randomInt, timingSafeEqual } from 'node:crypto';
-import { BRAIN, befriend, choose, emotion, reaction, rollTraits } from './behavior.js';
+import { BRAIN, choose, emotion, performance, reaction, rollTraits } from './behavior.js';
+import { befriend, blank, develop, favorite, find, relate, remember, trusting } from './bond.js';
+import { discover, mastered, practice, preferredReward, reward, trickFor } from './training.js';
 
 export const RULES = JSON.parse(readFileSync(new URL('./pets-rules.json', import.meta.url)));
 const ORIGIN = 'https://fam.xgold.tech';
@@ -20,7 +22,11 @@ export function statsAt(pet, now) {
   const until = pet.away_since ? Math.min(now, time(pet.away_since)) : now;
   const hours = Math.max(0, until - time(pet.stats_at)) / 3600000;
   const out = { energy: clamp(pet.energy + RULES.energyPerHour * hours) };
-  for (const [key, rate] of Object.entries(RULES.decayPerHour)) out[key] = clamp(pet[key] - rate * hours);
+  // A long absence wears a pet down only so far.
+  for (const [key, rate] of Object.entries(RULES.decayPerHour)) {
+    const value = pet[key] ?? 100;
+    out[key] = clamp(Math.max(Math.min(value, RULES.statFloor), value - rate * hours));
+  }
   return out;
 }
 
@@ -36,10 +42,15 @@ export function care(pet, action, now, food, worth = 1) {
     if (!treat && !species.foods.includes(food)) failure(400, `${pet.name} won't eat that.`);
     if (s.hunger >= f.fullAt) failure(409, `${pet.name} isn't hungry.`);
     const favorite = food === species.favorite;
-    s.hunger += treat ? f.treatHunger : favorite ? f.favoriteHunger : f.hunger;
+    const disliked = food === json(pet.memory)?.disliked;
+    s.hunger += (treat ? f.treatHunger : favorite ? f.favoriteHunger : f.hunger) * (disliked ? RULES.dislikedHungerShare : 1);
     if (treat) s.happiness += f.treatHappiness;
     if (favorite) s.happiness += f.favoriteHappiness;
-    message = favorite ? `${pet.name} loved that.` : `${pet.name} ate it up.`;
+    message = favorite ? `${pet.name} loved that.` : disliked ? `${pet.name} picked at it.` : `${pet.name} ate it up.`;
+  } else if (action === 'water') {
+    if (s.thirst >= RULES.water.fullAt) failure(409, `${pet.name} isn't thirsty.`);
+    s.thirst = 100;
+    message = `${pet.name} had a long drink.`;
   } else if (action === 'bathe') {
     if (s.hygiene >= RULES.bathe.cleanAt) failure(409, `${pet.name} is already clean.`);
     s.hygiene = 100; s.happiness += RULES.bathe.happiness;
@@ -49,13 +60,15 @@ export function care(pet, action, now, food, worth = 1) {
     const wait = Math.ceil((time(pet[column]) + rule.cooldownMinutes * 60000 - now) / 60000);
     if (wait > 0) failure(409, `${pet.name} needs a rest. Try again in ${wait} min.`);
     if (s.energy < rule.minEnergy) failure(409, `${pet.name} is too tired.`);
-    s.energy += rule.energy; s.happiness += rule.happiness; s.hygiene += rule.hygiene || 0;
+    for (const key of ['energy', 'happiness', 'hygiene', 'thirst', 'social', 'exercise']) s[key] += rule[key] || 0;
     patch[column] = new Date(now);
     message = action === 'walk' ? `${pet.name} had a great walk.` : `${pet.name} had fun playing.`;
   } else if (action === 'pet') {
     s.happiness += BRAIN.friendship.petHappiness * worth;
+    s.social += RULES.petSocial * worth;
     message = worth < 0.2 ? `${pet.name} has had plenty of fuss for now.` : `${pet.name} enjoyed that.`;
   } else failure(400, 'Unknown action.');
+  s.social += RULES.careSocial * worth;
   for (const key of Object.keys(s)) patch[key] = clamp(s[key]);
   Object.assign(patch, { stats_at: new Date(now), last_care_at: new Date(now) });
   return { patch, message };
@@ -107,36 +120,108 @@ export default function petsHub(router, { database }, options) {
     return changed ? { ...pet, ...patch } : db('family_pets').where({ id: pet.id }).first();
   }
 
-  async function applyCare(trx, pet, action, food) {
-    const now = clock(), today = dayOf(now);
-    const bond = befriend(pet.friendship, json(pet.memory), action, today, food);
+  // A request that was already answered is answered the same way again, not carried out twice.
+  const answered = (pet, requestId) => requestId && json(pet.memory)?.requests?.find(r => r.id === requestId);
+  const keep = (memory, requestId, result) => requestId ? { ...memory, requests: [...memory.requests, { id: requestId, ...result }].slice(-20) } : memory;
+
+  async function applyCare(trx, pet, action, food, requestId) {
+    const before = answered(pet, requestId);
+    if (before) return { message: before.message, coins: before.coins };
+    const now = clock(), today = dayOf(now), behavior = json(pet.behavior);
+    // Giving a pet what it was asking for means more to it.
+    const asked = behavior?.until > now - 60000 && behavior.request === (action === 'feed' ? 'food' : action);
+    const bond = befriend(pet.friendship, json(pet.memory), action, today, food, asked ? BRAIN.requestMultiplier : 1);
     const { patch, message } = care(pet, action, now, food, bond.worth);
+    let memory = remember(bond.memory, 'activity', action, 0.6, now), tricks = json(pet.tricks) || {}, extra = '';
+    if (food) {
+      const liked = food === RULES.species[pet.species].favorite ? 1 : food === memory.disliked ? -0.6 : 0.4;
+      memory = remember(memory, 'food', food, liked, now);
+    }
+    if (action === 'play') {
+      const toys = (json(pet.barrel) || []).filter(i => RULES.shop[i.id.slice(5)]?.kind === 'toy').map(i => i.id.slice(5));
+      if (toys.length) memory = remember(memory, 'toy', toys[randomInt(toys.length)], 0.8, now);
+    }
+    if (action === 'pet' || action === 'play' || food === 'shop:treat') {
+      const rewarded = reward(tricks, now);
+      if (rewarded) { tricks = rewarded.tricks; extra = ' That reward will stick.'; }
+    }
+    if (action === 'walk') {
+      if (randomInt(100) < BRAIN.findChance.walk * 100) {
+        const found = find(memory, today);
+        if (found) { memory = { ...found.memory, foundAt: now }; extra = ` You found ${found.name}.`; }
+      }
+      // A walk is where family pets run into each other.
+      const others = await trx('family_pets').whereNot({ id: pet.id }).whereNotNull('species').whereNull('away_since');
+      if (others.length) {
+        const other = others[randomInt(others.length)];
+        memory = relate(memory, 'pet:' + other.id, { name: other.name, kind: 'pet', affinity: 3, meeting: true }, now);
+        extra += ` You met ${other.name} on the way.`;
+      }
+    }
     Object.assign(patch, {
-      friendship: bond.friendship, memory: JSON.stringify(bond.memory),
-      behavior: JSON.stringify({ ...reaction(action, now), recent: json(pet.behavior)?.recent || {} }),
+      friendship: bond.friendship, trust: trusting(pet.trust, action, bond.worth), tricks: JSON.stringify(tricks),
+      traits: JSON.stringify(develop(json(pet.traits), action, bond.worth)), version: (pet.version || 0) + 1,
+      behavior: JSON.stringify({ ...reaction(action, now), recent: behavior?.recent || {} }),
     });
     let coins = 0;
-    // Petting is free and instant, so it does not count as the day's care.
-    if (action !== 'pet' && pet.care_day !== today) {
+    // Petting and water are free and instant, so neither counts as the day's care.
+    if (!['pet', 'water'].includes(action) && pet.care_day !== today) {
       patch.care_day = today; patch.care_days = pet.care_days + 1;
       coins = RULES.dailyCoins;
       await ledger(trx, pet, coins, 'daily care', `daily:${pet.id}:${today}`);
     }
+    const done = { message: message + extra, coins };
+    patch.memory = JSON.stringify(keep(memory, requestId, done));
     await trx('family_pets').where({ id: pet.id }).update(patch);
-    return { message, coins };
+    return done;
+  }
+
+  async function applyPractice(trx, pet, id, requestId) {
+    const before = answered(pet, requestId);
+    if (before) return { message: before.message, success: before.success };
+    const now = clock(), trick = trickFor(pet.species, id), tricks = json(pet.tricks) || {};
+    if (!trick || !tricks[id]) failure(409, `${pet.name} hasn't shown you that yet. Watch them for a while.`);
+    if (pet.away_since) failure(409, `${pet.name} ran away. Find them in Minecraft first.`);
+    const s = statsAt(pet, now), rules = BRAIN.training, traits = json(pet.traits);
+    if (s.energy < rules.minEnergy) failure(409, `${pet.name} is too tired to practice.`);
+    if ((tricks[id].practicedAt || 0) > now - 3000) failure(409, 'Give them a moment.');
+    const bond = befriend(pet.friendship, json(pet.memory), 'train', dayOf(now));
+    const tried = practice(tricks[id], {
+      trainability: traits.values.trainability, friendship: pet.friendship || 0, stats: s, difficulty: trick.difficulty,
+      stranger: context(pet).stranger,
+    }, now, Math.max(0.25, bond.worth));
+    const wasMastered = tricks[id].proficiency >= rules.mastery, nowMastered = tried.trick.proficiency >= rules.mastery;
+    let memory = remember(bond.memory, 'trick', id, tried.success ? 0.8 : 0.1, now);
+    if (nowMastered && !wasMastered) memory = { ...memory, milestones: [...memory.milestones, { day: dayOf(now), text: `mastered “${trick.label.toLowerCase()}”` }].slice(-20) };
+    s.energy = clamp(s.energy + rules.energy);
+    const message = tried.success ? `${pet.name} did it.` : traits.values.mischief > 70 && tried.trick.proficiency < 40 ? `${pet.name} decided not to.` : `${pet.name} didn't quite get it.`;
+    const done = { message, success: tried.success };
+    await trx('family_pets').where({ id: pet.id }).update({
+      ...s, stats_at: new Date(now), last_care_at: new Date(now), friendship: bond.friendship, trust: trusting(pet.trust, 'train', bond.worth),
+      tricks: JSON.stringify({ ...tricks, [id]: tried.trick }), traits: JSON.stringify(develop(traits, 'train', bond.worth)),
+      memory: JSON.stringify(keep(memory, requestId, done)), version: (pet.version || 0) + 1,
+      behavior: JSON.stringify({ ...performance(trick, tried.success, now), recent: json(pet.behavior)?.recent || {} }),
+    });
+    return done;
   }
 
   // Who is around, from the plugin's polls and from the website being open.
   const presence = new Map();
   const seen = id => presence.get(id) || presence.set(id, {}).get(id);
-  function context(pet) {
+  function context(pet, neighbors = []) {
     const now = clock(), p = seen(pet.id), room = json(pet.room), blocks = new Set((room?.cells || []).map(c => room.palette[c - 1]?.n));
+    const memory = blank(json(pet.memory)), behavior = json(pet.behavior);
     const owner = now - (p.near || -Infinity) < 6000 || now - (p.web || -Infinity) < 20000;
+    const neighbor = neighbors[0];
     return {
       owner, arrived: owner && now - (p.since || -Infinity) < 20000, stranger: now - (p.stranger || -Infinity) < 6000,
+      scared: now - (p.scared || -Infinity) < 8000, noise: now - (p.noise || -Infinity) < 8000, busy: now - (p.busy || -Infinity) < 8000,
+      newthing: now - (p.changed || -Infinity) < 120000, woke: behavior?.pose === 'sleep',
       toy: (json(pet.barrel) || []).some(i => RULES.shop[i.id.slice(5)]?.kind === 'toy'),
       bed: [...blocks].some(n => n?.endsWith('_bed')),
       furniture: (room?.palette || []).some(b => blocks.has(b.n) && (b.s || b.h < 1 || b.n.endsWith('_bed'))),
+      neighbor: !!neighbor, friendpet: !!neighbor && (memory.relations['pet:' + neighbor.id]?.affinity || 0) >= 5,
+      mastered: mastered(json(pet.tricks)).length > 0, found: !!memory.foundAt && now - memory.foundAt < 3600000,
     };
   }
   function arrive(id, key) {
@@ -146,41 +231,110 @@ export default function petsHub(router, { database }, options) {
     p[key] = now;
   }
 
-  // Gives a pet its personality if it has none, and picks its next behavior when the last one is over.
-  async function think(db, pet) {
-    if (!pet.species) return pet;
+  // Pets whose spaces stand close enough to notice each other.
+  const nextDoor = async (db, pet) => (await db('family_pets').where({ world: pet.world }).whereNot({ id: pet.id }).whereNotNull('species').whereNull('away_since'))
+    .filter(o => Math.abs(o.x - pet.x) <= 16 && Math.abs(o.z - pet.z) <= 16 && Math.abs(o.y - pet.y) <= 8);
+
+  const dislikes = species => {
+    const others = RULES.species[species].foods.filter(f => f !== RULES.species[species].favorite);
+    return others.length > 1 ? others[randomInt(others.length)] : null;
+  };
+
+  // Fills in what an older row lacks.
+  async function complete(db, pet) {
+    const patch = {}, memory = json(pet.memory);
     if (!pet.traits) {
       const traits = rollTraits(undefined, pet.personality);
-      await db('family_pets').where({ id: pet.id }).whereNull('traits').update({ traits: JSON.stringify(traits), personality: traits.primary });
-      pet = await db('family_pets').where({ id: pet.id }).select('*').first().then(row => ({ ...pet, ...row }));
+      Object.assign(patch, { traits: JSON.stringify(traits), personality: traits.primary });
     }
-    if (!pet.world || pet.away_since) return pet;
-    const now = clock(), old = json(pet.behavior);
-    if (old && old.until > now) return pet;
-    const next = choose({
-      species: pet.species, traits: json(pet.traits), friendship: pet.friendship, stats: statsAt(pet, now),
-      memory: json(pet.memory), recent: old?.recent, last: old?.id,
-    }, context(pet), now);
-    const behavior = { ...next, recent: { ...old?.recent, [next.id]: now } };
-    // Only if nobody else has chosen in the meantime.
-    const changed = await db('family_pets').where({ id: pet.id }).whereRaw("coalesce(behavior->>'until', '0') = ?", [String(old?.until || 0)]).update({ behavior: JSON.stringify(behavior) });
-    if (changed) return { ...pet, behavior };
-    return { ...pet, behavior: (await db('family_pets').where({ id: pet.id }).first()).behavior };
+    if (!memory || memory.disliked === undefined) patch.memory = JSON.stringify({ ...blank(memory), disliked: dislikes(pet.species) });
+    if (!Object.keys(patch).length) return pet;
+    await db('family_pets').where({ id: pet.id }).update(patch);
+    return { ...pet, ...patch };
+  }
+
+  // Picks the next behavior when the last one is over, or at once if something frightens the pet.
+  async function think(db, pet) {
+    if (!pet.species) return pet;
+    pet = { ...pet, ...await complete(db, pet) };
+    const due = row => {
+      const now = clock(), old = json(row.behavior), p = seen(row.id);
+      return !old || old.until <= now || now - (p.scared || -Infinity) < 8000 && (old.priority || 1) < 6;
+    };
+    if (!pet.world || pet.away_since || !due(pet)) return pet;
+    const chosen = await db.transaction(async trx => {
+      const row = await trx('family_pets').where({ id: pet.id }).forUpdate().first();
+      if (!row.world || row.away_since || !due(row)) return row;
+      const now = clock(), old = json(row.behavior), neighbors = await nextDoor(trx, row), around = context(row, neighbors);
+      const traits = json(row.traits), stats = statsAt(row, now);
+      let memory = blank(json(row.memory)), tricks = json(row.tricks) || {};
+      const next = choose({
+        species: row.species, traits, friendship: row.friendship, trust: row.trust, stats, memory, recent: old?.recent, last: old?.id,
+      }, around, now);
+      const rule = BRAIN.behaviors.find(b => b.id === next.id), patch = {};
+      if (neighbors[0] && next.move === 'neighbor') {
+        const other = neighbors[0];
+        memory = relate(memory, 'pet:' + other.id, { name: other.name, kind: 'pet', affinity: 1, meeting: true }, now);
+      }
+      if (next.id === 'show_find') memory = { ...memory, foundAt: 0 };
+      if (next.pose === 'sleep') memory = remember(memory, 'sleep', next.move === 'bed' ? 'the bed' : next.move === 'owner' ? 'beside you' : 'the floor', 0.5, now);
+      if (next.move === 'furniture' || next.move === 'corner') memory = remember(memory, 'place', next.move, 0.3, now);
+      if (next.id === 'shelter' || next.id === 'reassure') {
+        memory = remember(memory, 'scare', 'a fright', -0.8, now);
+        patch.trust = trusting(row.trust, 'scare');
+      }
+      if (rule.finds && Math.random() < BRAIN.findChance.behavior) {
+        const found = find(memory, dayOf(now));
+        if (found) memory = { ...found.memory, foundAt: now };
+      }
+      // Being there is how a pet gets to know you, a little each day.
+      if (around.owner) {
+        const day = dayOf(now), today = memory.today?.day === day ? memory.today : { day, counts: {} };
+        const grown = today.familiar || 0;
+        if (grown < BRAIN.familiarity.ownerDailyCap) {
+          patch.familiarity = clamp((row.familiarity || 0) + BRAIN.familiarity.ownerPerChoice);
+          memory = { ...memory, today: { ...today, familiar: grown + BRAIN.familiarity.ownerPerChoice } };
+        }
+        tricks = discover(tricks, row.species, next.id) || tricks;
+      }
+      if (rule.effect) {
+        for (const [key, value] of Object.entries(rule.effect)) stats[key] = clamp(stats[key] + value);
+        Object.assign(patch, stats, { stats_at: new Date(now) });
+      }
+      Object.assign(patch, {
+        behavior: JSON.stringify({ ...next, recent: { ...old?.recent, [next.id]: now, ['cat:' + rule.category]: now } }),
+        memory: JSON.stringify(memory), tricks: JSON.stringify(tricks),
+      });
+      await trx('family_pets').where({ id: row.id }).update(patch);
+      return { ...row, ...patch };
+    });
+    return { ...pet, ...chosen };
   }
 
   const view = pet => {
-    const stats = statsAt(pet, clock()), traits = json(pet.traits), memory = json(pet.memory), behavior = json(pet.behavior);
-    const food = Object.entries(memory?.foods || {}).sort((a, b) => b[1] - a[1])[0];
+    const stats = statsAt(pet, clock()), traits = json(pet.traits), memory = blank(json(pet.memory)), behavior = json(pet.behavior);
+    const food = Object.entries(memory.foods).sort((a, b) => b[1] - a[1])[0];
+    const known = json(pet.tricks) || {};
     let doing = null;
     if (behavior && !pet.away_since) {
       const { recent, ...rest } = behavior;
       doing = rest;
     }
     return {
-      friendship: Math.floor(pet.friendship || 0), doing,
+      friendship: Math.floor(pet.friendship || 0), trust: Math.floor(pet.trust ?? BRAIN.trust.start), familiarity: Math.floor(pet.familiarity || 0),
+      doing, version: pet.version || 0, habitat: BRAIN.species[pet.species]?.habitat || null,
+      tricks: BRAIN.tricks.filter(t => known[t.id] && trickFor(pet.species, t.id)).map(t => ({
+        id: t.id, label: t.label, proficiency: Math.floor(known[t.id].proficiency), mastered: known[t.id].proficiency >= BRAIN.training.mastery,
+        tries: known[t.id].tries, successes: known[t.id].successes,
+      })),
+      toDiscover: BRAIN.tricks.filter(t => !known[t.id] && trickFor(pet.species, t.id)).length,
+      reward: traits ? preferredReward(traits.values) : null,
+      favorites: { food: favorite(memory, 'food'), toy: favorite(memory, 'toy'), sleep: favorite(memory, 'sleep'), disliked: memory.disliked || null },
+      relations: Object.values(memory.relations).map(r => ({ name: r.name, kind: r.kind, affinity: Math.floor(r.affinity), met: r.met })),
+      collection: memory.collection,
       nature: traits ? { primary: traits.primary, secondary: traits.secondary } : null,
-      feeling: traits ? emotion(stats, context(pet), traits) : null,
-      usualFood: food && food[1] >= 3 ? food[0] : null, milestones: (memory?.milestones || []).slice(-5),
+      feeling: traits ? emotion(stats, context(pet), traits, pet.friendship) : null,
+      usualFood: food && food[1] >= 3 ? food[0] : null, milestones: memory.milestones.slice(-5),
       id: pet.id, name: pet.name, species: pet.species, variant: pet.variant, personality: pet.personality, accessory: pet.accessory,
       adult: pet.care_days >= RULES.adultAfterCareDays, careDays: pet.care_days,
       stats: Object.fromEntries(Object.entries(stats).map(([k, v]) => [k, Math.round(v)])),
@@ -213,6 +367,7 @@ export default function petsHub(router, { database }, options) {
     if (e.code === '23505') return res.status(409).json({ error: 'One thing at a time. Refresh and try again.' });
     res.status(e.status || 503).json({ error: e.status ? e.message : 'Family Pets is temporarily unavailable.' });
   };
+  const requestId = req => /^[0-9a-f-]{36}$/i.test(req.body?.requestId) ? req.body.requestId : null;
   const web = fn => async (req, res) => {
     res.set('Cache-Control', 'no-store');
     try {
@@ -251,12 +406,28 @@ export default function petsHub(router, { database }, options) {
 
   router.post('/pets/care', web(async (req, res, user) => {
     const action = req.body?.action;
-    if (!['bathe', 'walk', 'play', 'pet'].includes(action)) failure(400, 'Unknown action.');
+    if (!['bathe', 'walk', 'play', 'pet', 'water'].includes(action)) failure(400, 'Unknown action.');
     const done = await mine(user, async (trx, pet) => {
       if (action === 'play' && !(json(pet.barrel) || []).some(i => RULES.shop[i.id.slice(5)]?.kind === 'toy')) failure(409, `Put a toy in ${pet.name}'s barrel first.`);
-      return applyCare(trx, pet, action);
+      return applyCare(trx, pet, action, undefined, requestId(req));
     });
     res.json({ ...done, state: await state(user) });
+  }));
+
+  router.post('/pets/train', web(async (req, res, user) => {
+    const done = await mine(user, (trx, pet) => applyPractice(trx, pet, req.body?.trick, requestId(req)));
+    res.json({ ...done, state: await state(user) });
+  }));
+
+  router.post('/pets/place', web(async (req, res, user) => {
+    const id = req.body?.item, item = own(RULES.shop, id), x = req.body?.x, z = req.body?.z;
+    if (item?.kind !== 'furniture') failure(400, 'That can’t be placed.');
+    if (![x, z].every(n => Number.isInteger(n) && n >= 0 && n < 9)) failure(400, 'Pick a spot on the floor.');
+    await mine(user, async (trx, pet) => {
+      if (!has(json(pet.barrel) || [], 'shop:' + id)) failure(409, 'Buy it first: it has to be in the barrel.');
+      await queue(trx, pet, 'place', { item: id, material: item.material, label: item.label, dx: x - 4, dz: z - 4 });
+    });
+    res.status(202).json({ state: await state(user) });
   }));
 
   router.post('/pets/feed', web(async (req, res, user) => {
@@ -316,8 +487,8 @@ export default function petsHub(router, { database }, options) {
   router.get('/pets/server/state', plugin(async (req, res) => {
     polled = clock();
     // The plugin says whose owner is beside the space, and where someone else is.
-    for (const [key, list] of [['near', req.query?.near], ['stranger', req.query?.strangers]]) {
-      for (const id of String(list || '').split(',').filter(Boolean).slice(0, 50)) key === 'near' ? arrive(id, key) : seen(id).stranger = clock();
+    for (const [key, list] of Object.entries({ near: 'near', stranger: 'strangers', scared: 'scared', noise: 'noise', busy: 'busy' }).map(([k, q]) => [k, req.query?.[q]])) {
+      for (const id of String(list || '').split(',').filter(Boolean).slice(0, 50)) key === 'near' ? arrive(id, key) : seen(id)[key] = clock();
     }
     const rows = await database('family_pets').join('family_users', 'family_users.id', 'family_pets.user_id')
       .select('family_pets.*', 'family_users.mc_java_uuid', 'family_users.mc_bedrock_uuid');
@@ -373,7 +544,8 @@ export default function petsHub(router, { database }, options) {
       const traits = rollTraits();
       await trx('family_pets').where({ id: pet.id }).update({
         species, name: petName, variant: variant || null, personality: traits.primary, traits: JSON.stringify(traits),
-        friendship: 0, behavior: null, memory: JSON.stringify({ milestones: [{ day: dayOf(clock()), text: 'came to live with you' }] }),
+        friendship: 0, trust: BRAIN.trust.start, familiarity: 0, tricks: JSON.stringify({}), behavior: null, thirst: 70, social: 70, exercise: 70,
+        memory: JSON.stringify({ ...blank({ disliked: dislikes(species) }), milestones: [{ day: dayOf(clock()), text: 'came to live with you' }] }),
         hunger: 70, hygiene: 70, happiness: 70, energy: 100, stats_at: now, last_care_at: now,
         care_days: adult ? RULES.adultAfterCareDays : 0, // a grown animal stays grown
       });
@@ -400,14 +572,45 @@ export default function petsHub(router, { database }, options) {
     if (req.body?.room !== undefined) { const room = cleanRoom(req.body.room); if (!room) failure(400, 'Bad room.'); patch.room = JSON.stringify(room); }
     if (req.body?.barrel !== undefined) { const barrel = cleanBarrel(req.body.barrel); if (!barrel) failure(400, 'Bad barrel.'); patch.barrel = JSON.stringify(barrel); }
     if (!/^[0-9a-f-]{36}$/i.test(req.body?.pet) || !Object.keys(patch).length) failure(400, 'Nothing to save.');
+    if (patch.room) {
+      const old = (await database('family_pets').where({ id: req.body.pet }).first())?.room;
+      if (old && JSON.stringify(json(old).cells) !== JSON.stringify(req.body.room.cells)) seen(req.body.pet).changed = clock();
+    }
     await database('family_pets').where({ id: req.body.pet }).whereNotNull('world').update(patch);
     res.json({ ok: true });
   }));
 
   router.post('/pets/server/care', plugin(async (req, res) => {
     const { uuid, action, food } = req.body || {};
-    if (!['feed', 'bathe', 'play', 'pet'].includes(action)) failure(400, 'Unknown action.');
-    res.json(await database.transaction(async trx => applyCare(trx, await playersPet(trx, uuid), action, food)));
+    if (!['feed', 'bathe', 'play', 'pet', 'water'].includes(action)) failure(400, 'Unknown action.');
+    res.json(await database.transaction(async trx => applyCare(trx, await playersPet(trx, uuid), action, food, requestId(req))));
+  }));
+
+  // A trick's name said near the pet.
+  router.post('/pets/server/cue', plugin(async (req, res) => {
+    const word = String(req.body?.word || '').toLowerCase();
+    const trick = BRAIN.tricks.find(t => t.label.toLowerCase() === word);
+    if (!trick) failure(400, 'Unknown trick.');
+    res.json(await database.transaction(async trx => applyPractice(trx, await playersPet(trx, req.body?.uuid), trick.id, requestId(req))));
+  }));
+
+  // Someone other than the owner was kind, or unkind, to a pet. It remembers who.
+  router.post('/pets/server/met', plugin(async (req, res) => {
+    const { uuid, pet: id, kind, who } = req.body || {};
+    if (!/^[0-9a-f-]{36}$/i.test(id) || !/^[0-9a-f-]{36}$/i.test(uuid) || !['stroke', 'hit'].includes(kind)) failure(400, 'Bad report.');
+    const result = await database.transaction(async trx => {
+      const pet = await trx('family_pets').where({ id }).forUpdate().first();
+      if (!pet?.species) failure(404, 'No such pet.');
+      const now = clock(), name = String(who || 'someone').slice(0, 32);
+      let memory = blank(json(pet.memory));
+      const old = memory.relations[uuid];
+      if (old?.at > now - 60000) return { message: `${pet.name} already said hello.` };
+      memory = relate(memory, uuid, { name, kind: 'player', affinity: kind === 'hit' ? -3 : BRAIN.familiarity.otherPerMeeting, meeting: true }, now);
+      if (kind === 'hit') memory = remember(memory, 'hit', name, -1, now);
+      await trx('family_pets').where({ id }).update({ memory: JSON.stringify(memory), ...(kind === 'hit' ? { trust: trusting(pet.trust, 'hit') } : {}) });
+      return { message: kind === 'hit' ? `${pet.name} flinched.` : `${pet.name} lets you say hello.` };
+    });
+    res.json(result);
   }));
 
   router.post('/pets/server/return', plugin(async (req, res) => {
@@ -417,6 +620,7 @@ export default function petsHub(router, { database }, options) {
       if (req.body?.food !== RULES.species[pet.species].favorite) failure(409, `${pet.name} wants their favorite food.`);
       const now = new Date(clock()), stats = statsAt(pet, clock());
       for (const key of Object.keys(stats)) stats[key] = Math.max(stats[key], RULES.returnStatFloor);
+      stats.trust = trusting(pet.trust, 'return');
       await trx('family_pets').where({ id: pet.id }).update({ ...stats, stats_at: now, last_care_at: now, away_since: null, away_x: null, away_z: null });
       return { message: `${pet.name} is coming home.` };
     });
@@ -444,6 +648,7 @@ export default function petsHub(router, { database }, options) {
         await ledger(trx, pet, coins, `traded ${args.diamonds} diamonds`, `trade:${id}`);
         message = `Traded ${args.diamonds} diamonds for ${coins} coins.`;
       }
+      if (command.type === 'place' && ok) message = `${args.label} is in the room.`;
       if (command.type === 'deliver') {
         if (ok) message = `${args.label} is in the barrel.`;
         else await ledger(trx, pet, args.price, `refund ${args.item}`, `refund:${id}`);

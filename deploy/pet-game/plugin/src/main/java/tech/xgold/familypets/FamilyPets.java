@@ -21,6 +21,7 @@ import org.bukkit.entity.AbstractHorse;
 import org.bukkit.entity.Ageable;
 import org.bukkit.entity.Breedable;
 import org.bukkit.entity.Cat;
+import org.bukkit.entity.Monster;
 import org.bukkit.entity.ChestedHorse;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.EntityType;
@@ -44,6 +45,10 @@ import org.bukkit.event.block.BlockBurnEvent;
 import org.bukkit.event.block.BlockExplodeEvent;
 import org.bukkit.event.block.BlockPlaceEvent;
 import org.bukkit.event.entity.EntityDamageEvent;
+import org.bukkit.event.entity.EntityDamageByEntityEvent;
+import io.papermc.paper.event.player.AsyncChatEvent;
+import org.bukkit.block.BlockFace;
+import org.bukkit.block.data.type.Bed;
 import org.bukkit.event.entity.EntityEnterLoveModeEvent;
 import org.bukkit.event.entity.EntityExplodeEvent;
 import org.bukkit.event.entity.EntityPortalEvent;
@@ -119,6 +124,10 @@ public final class FamilyPets extends JavaPlugin implements Listener {
     private final Map<String, Mob> mobs = new HashMap<>();
     private final Map<String, Boolean> mobAway = new HashMap<>();
     private final Map<String, Long> acting = new HashMap<>(); // which behavior each mob has started
+    // Things that happened near a pet space, by pet, until the next poll has passed them on.
+    private final Map<String, Long> noisy = new HashMap<>(), busy = new HashMap<>(), frightened = new HashMap<>();
+    private final Map<String, Long> met = new HashMap<>(); // so one visitor isn't reported over and over
+    private static final Set<String> CUES = Set.of("sit", "come", "stay", "spin", "jump", "dig", "speak", "down", "fetch");
     private final Map<String, String> sentRooms = new HashMap<>();
     private final Set<String> running = new HashSet<>();
     private final Set<String> caring = new HashSet<>();
@@ -166,8 +175,19 @@ public final class FamilyPets extends JavaPlugin implements Listener {
             }
             boolean ok = json != null && response.statusCode() < 300;
             JsonObject answer = json != null ? json : new JsonObject();
-            if (json == null) answer.addProperty("error", "Family Pets is not answering. Try again shortly.");
+            if (json == null) {
+                answer.addProperty("error", "Family Pets is not answering. Try again shortly.");
+                answer.addProperty("unreachable", true);
+            }
             if (isEnabled()) getServer().getScheduler().runTask(this, () -> then.accept(ok, answer));
+        });
+    }
+
+    /** Tries a second time if the API couldn't be reached. The request id stops it counting twice. */
+    private void once(String path, JsonObject body, BiConsumer<Boolean, JsonObject> then) {
+        api(path, body, (ok, json) -> {
+            if (json.has("unreachable") && path.endsWith("/care")) api(path, body, then);
+            else then.accept(ok, json);
         });
     }
 
@@ -351,7 +371,7 @@ public final class FamilyPets extends JavaPlugin implements Listener {
 
     /** Whose owner is beside their space, and where somebody else is, for the next poll. */
     private String presence() {
-        List<String> near = new ArrayList<>(), strangers = new ArrayList<>();
+        List<String> near = new ArrayList<>(), strangers = new ArrayList<>(), scared = new ArrayList<>(), noise = new ArrayList<>(), working = new ArrayList<>();
         pets.forEach((id, pet) -> {
             Block barrel = home(pet);
             if (barrel == null || text(pet, "species").isEmpty()) return;
@@ -361,8 +381,72 @@ public final class FamilyPets extends JavaPlugin implements Listener {
                 List<String> list = owns(pet, player.getUniqueId()) ? near : strangers;
                 if (!list.contains(id)) list.add(id);
             }
+            boolean monster = mobs.containsKey(id) && !barrel.getWorld().getNearbyEntities(centre, 8, 4, 8, entity -> entity instanceof Monster).isEmpty();
+            if (monster || recent(frightened, id)) scared.add(id);
+            if (recent(noisy, id)) noise.add(id);
+            if (recent(busy, id)) working.add(id);
         });
-        return "?near=" + String.join(",", near) + "&strangers=" + String.join(",", strangers);
+        return "?near=" + String.join(",", near) + "&strangers=" + String.join(",", strangers) + "&scared=" + String.join(",", scared)
+                + "&noise=" + String.join(",", noise) + "&busy=" + String.join(",", working);
+    }
+
+    private boolean recent(Map<String, Long> events, String id) {
+        return ticks - events.getOrDefault(id, -100L) <= 1;
+    }
+
+    /** Marks every loaded pet space within reach of something that just happened. */
+    private void happened(Location where, double reach, Map<String, Long> events, Player by) {
+        pets.forEach((id, pet) -> {
+            Block barrel = home(pet);
+            if (barrel == null || !barrel.getWorld().equals(where.getWorld()) || centre(barrel).distanceSquared(where) > reach * reach) return;
+            if (by == null || owns(pet, by.getUniqueId())) events.put(id, ticks);
+        });
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onWorkBreak(BlockBreakEvent event) { work(event.getBlock().getLocation(), event.getPlayer()); }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onWorkPlace(BlockPlaceEvent event) { work(event.getBlock().getLocation(), event.getPlayer()); }
+
+    private void work(Location where, Player player) {
+        happened(where, 16, noisy, null);
+        happened(where, 16, busy, player);
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onBang(EntityExplodeEvent event) { happened(event.getLocation(), 24, frightened, null); }
+
+    /** A trick's name, alone or after the pet's name, said close to your pet. The message still reaches chat. */
+    @EventHandler(ignoreCancelled = true)
+    public void onChat(AsyncChatEvent event) {
+        String said = PlainTextComponentSerializer.plainText().serialize(event.message()).toLowerCase(Locale.ROOT).replaceAll("[!.,?]", "").trim();
+        String word = said.substring(said.lastIndexOf(' ') + 1);
+        if (!CUES.contains(word)) return;
+        Player player = event.getPlayer();
+        getServer().getScheduler().runTask(this, () -> pets.forEach((id, pet) -> {
+            Mob mob = mobs.get(id);
+            if (mob == null || away(pet) || !owns(pet, player.getUniqueId()) || !mob.getWorld().equals(player.getWorld())
+                    || mob.getLocation().distanceSquared(player.getLocation()) > 12 * 12) return;
+            if (!said.equals(word) && !said.equals(text(pet, "name").toLowerCase(Locale.ROOT) + " " + word)) return;
+            JsonObject body = new JsonObject();
+            body.addProperty("uuid", player.getUniqueId().toString());
+            body.addProperty("word", word);
+            body.addProperty("requestId", UUID.randomUUID().toString());
+            api("/pets/server/cue", body, (ok, json) -> say(player, text(json, ok ? "message" : "error")));
+        }));
+    }
+
+    private void meet(Player player, String petId, String kind) {
+        String key = player.getUniqueId() + petId + kind;
+        if (ticks - met.getOrDefault(key, -100L) < 30) return;
+        met.put(key, ticks);
+        JsonObject body = new JsonObject();
+        body.addProperty("uuid", player.getUniqueId().toString());
+        body.addProperty("pet", petId);
+        body.addProperty("kind", kind);
+        body.addProperty("who", player.getName());
+        api("/pets/server/met", body, (ok, json) -> { if (ok) say(player, text(json, "message")); });
     }
 
     private Player nearest(Block barrel, JsonObject owned) {
@@ -415,11 +499,17 @@ public final class FamilyPets extends JavaPlugin implements Listener {
                 }
                 case "corner", "front" -> spotBy(barrel, centre(barrel).add(ThreadLocalRandom.current().nextInt(-1, 2), 0, ThreadLocalRandom.current().nextInt(-1, 2)), true);
                 case "bed" -> furniture(barrel, true);
+                case "barrel" -> spotBy(barrel, centre(barrel), false);
+                case "neighbor" -> pets.values().stream().filter(other -> other != pet && home(other) != null && home(other).getWorld().equals(barrel.getWorld()))
+                        .map(other -> centre(home(other))).min(Comparator.comparingDouble(where -> where.distanceSquared(centre(barrel))))
+                        .map(where -> spotBy(barrel, where, false)).orElse(null);
                 case "furniture" -> furniture(barrel, false);
                 default -> null;
             };
             if (to == null) mob.getPathfinder().stopPathfinding();
             else mob.getPathfinder().moveTo(to, move.equals("run") || move.equals("retreat") ? 1.5 : 1.0);
+            // A request is said once, to its owner.
+            if (owner != null && !text(doing, "request").isEmpty()) owner.sendActionBar(Component.text(text(pet, "name") + " " + text(doing, "line"), NamedTextColor.GOLD));
         } else if (move.equals("run")) {
             mob.getPathfinder().moveTo(roomSpot(barrel), 1.5);
         }
@@ -443,6 +533,7 @@ public final class FamilyPets extends JavaPlugin implements Listener {
                 world.playSound(at, Sound.BLOCK_WOOD_HIT, 0.8f, 0.6f);
                 world.spawnParticle(Particle.CRIT, at, 4, 0.2, 0.05, 0.2, 0);
             }
+            case "mimic" -> { if (first) world.playSound(at, Sound.ENTITY_PARROT_IMITATE_CREEPER, 0.4f, 1.3f); }
             case "nibble" -> world.playSound(at, Sound.ENTITY_GENERIC_EAT, 0.3f, 1.6f);
             case "groom" -> world.spawnParticle(Particle.SPLASH, head, 6, 0.15, 0.05, 0.15);
             case "turn" -> mob.setRotation(at.getYaw() + ThreadLocalRandom.current().nextInt(-90, 91), 0);
@@ -744,6 +835,13 @@ public final class FamilyPets extends JavaPlugin implements Listener {
                 if (held < wanted) problem = "Not enough diamonds in the barrel.";
                 else for (int i = 0; i < wanted; i++) takeOne(inventory, "diamond");
             }
+            case "place" -> {
+                String item = "shop:" + text(args, "item");
+                if (!holds(inventory, item)) problem = "It is not in the barrel any more.";
+                else if (!place(block, args.get("dx").getAsInt(), args.get("dz").getAsInt(), Material.matchMaterial(text(args, "material"))))
+                    problem = "There is no room for it there.";
+                else takeOne(inventory, item);
+            }
             default -> problem = "This server does not know that action yet.";
         }
         List<String> lines = new ArrayList<>(Arrays.asList(done.split("\n")));
@@ -754,6 +852,42 @@ public final class FamilyPets extends JavaPlugin implements Listener {
         // Diamonds become coins in the database, so write the world now rather than risk a rollback handing them back.
         if (type.equals("trade") && problem == null) block.getWorld().save();
         report(id, problem == null, problem == null ? "" : problem, contents(inventory));
+    }
+
+    private boolean holds(Inventory inventory, String id) {
+        for (ItemStack item : inventory.getStorageContents()) {
+            if (item != null && !item.getType().isAir() && itemId(item).equals(id)) return true;
+        }
+        return false;
+    }
+
+    /** The first empty block with something under it, in one column of the pet's own space. */
+    private static Block floorSpot(Block barrel, int dx, int dz) {
+        if (Math.abs(dx) > RADIUS || Math.abs(dz) > RADIUS) return null;
+        for (int dy = FLOOR + 1; dy <= FLOOR + 3; dy++) {
+            Block spot = barrel.getRelative(dx, dy, dz);
+            if (spot.getType().isAir() && spot.getRelative(BlockFace.DOWN).getType().isSolid()) return spot;
+        }
+        return null;
+    }
+
+    /** Puts a bought piece into the room. Only ever into air. A bed also needs the block behind. */
+    private boolean place(Block barrel, int dx, int dz, Material material) {
+        Block spot = floorSpot(barrel, dx, dz);
+        if (spot == null || material == null) return false;
+        if (!(material.createBlockData() instanceof Bed)) {
+            spot.setType(material);
+            return true;
+        }
+        Block head = spot.getRelative(BlockFace.SOUTH);
+        if (dz >= RADIUS || !head.getType().isAir() || !head.getRelative(BlockFace.DOWN).getType().isSolid()) return false;
+        for (Bed.Part part : Bed.Part.values()) {
+            Bed data = (Bed) material.createBlockData();
+            data.setPart(part);
+            data.setFacing(BlockFace.SOUTH);
+            (part == Bed.Part.HEAD ? head : spot).setBlockData(data, false);
+        }
+        return true;
     }
 
     private boolean takeOne(Inventory inventory, String id) {
@@ -801,7 +935,8 @@ public final class FamilyPets extends JavaPlugin implements Listener {
         if (pet == null) return;
         String name = text(pet, "name");
         if (!owns(pet, player.getUniqueId())) {
-            say(player, name + " belongs to someone else.");
+            if (player.getInventory().getItemInMainHand().getType().isAir() && !away(pet)) meet(player, id, "stroke");
+            else say(player, name + " belongs to someone else.");
             return;
         }
         ItemStack held = player.getInventory().getItemInMainHand();
@@ -814,6 +949,7 @@ public final class FamilyPets extends JavaPlugin implements Listener {
         boolean food = item.equals("shop:treat");
         for (JsonElement choice : pet.getAsJsonArray("foods")) food |= choice.getAsString().equals(item);
         if (food) give(player, id, "/pets/server/care", "feed", item, true);
+        else if (held.getType() == Material.WATER_BUCKET) give(player, id, "/pets/server/care", "water", item, false);
         else if (held.getType() == Material.BRUSH) give(player, id, "/pets/server/care", "bathe", item, false);
         else if (item.equals("shop:ball") || item.equals("shop:rope")) give(player, id, "/pets/server/care", "play", item, false);
         else {
@@ -837,7 +973,8 @@ public final class FamilyPets extends JavaPlugin implements Listener {
         body.addProperty("uuid", player.getUniqueId().toString());
         body.addProperty("food", item);
         if (action != null) body.addProperty("action", action);
-        api(path, body, (ok, json) -> {
+        body.addProperty("requestId", UUID.randomUUID().toString());
+        once(path, body, (ok, json) -> {
             caring.remove(petId);
             if (ok) {
                 int coins = json.has("coins") ? json.get("coins").getAsInt() : 0;
@@ -862,11 +999,15 @@ public final class FamilyPets extends JavaPlugin implements Listener {
             say(player, words(text(nature, "primary")) + ", with a " + text(nature, "secondary") + " streak · Bond " + pet.get("friendship").getAsInt()
                     + (doing == null ? "" : " · " + text(pet, "name") + " " + text(doing, "line")));
         }
-        say(player, "Favorite food: " + words(text(pet, "favorite")) + ". Brush to bathe. More at fam.xgold.tech/pets");
+        say(player, "Favorite food: " + words(text(pet, "favorite")) + ". Brush to bathe, water bucket for a drink. Say a trick’s name to practice it.");
     }
 
     @EventHandler(ignoreCancelled = true)
-    public void onDamage(EntityDamageEvent event) { protect(event.getEntity(), event); }
+    public void onDamage(EntityDamageEvent event) {
+        String id = petId(event.getEntity());
+        if (id != null && event instanceof EntityDamageByEntityEvent hit && hit.getDamager() instanceof Player player) meet(player, id, "hit");
+        protect(event.getEntity(), event);
+    }
 
     @EventHandler(ignoreCancelled = true)
     public void onLeash(PlayerLeashEntityEvent event) { protect(event.getEntity(), event); }

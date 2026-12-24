@@ -44,7 +44,7 @@ with open(source / 'schema.sql') as schema:
 
 for index, (root, body) in enumerate(prepared):
     shutil.copytree(root, backup / str(index))
-    for name in ['pets.js', 'pets-rules.json', 'behavior.js', 'behaviors.json']:
+    for name in ['pets.js', 'pets-rules.json', 'behavior.js', 'behaviors.json', 'bond.js', 'training.js']:
         shutil.copy2(source / name, root / name)
     (root / 'pets-secret').touch(mode=0o600)
     (root / 'pets-secret').write_text(secret + '\n')

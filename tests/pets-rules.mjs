@@ -5,8 +5,8 @@ const HOUR=3600000,now=Date.parse('2027-01-10T18:00:00Z');
 const pet=(extra={})=>({name:'Clover',species:'rabbit',hunger:70,hygiene:70,happiness:70,energy:50,stats_at:new Date(now),last_care_at:new Date(now),world:'world',away_since:null,walked_at:null,played_at:null,...extra});
 
 test('stats wear down with time, energy comes back, and both stay within 0–100',()=>{
- assert.deepEqual(statsAt(pet(),now+10*HOUR),{energy:100,hunger:50,hygiene:60,happiness:55});
- assert.equal(statsAt(pet(),now+1000*HOUR).hunger,0);
+ assert.deepEqual(statsAt(pet(),now+10*HOUR),{energy:100,hunger:50,hygiene:60,happiness:55,thirst:75,social:85,exercise:85});
+ assert.equal(statsAt(pet(),now+1000*HOUR).hunger,RULES.statFloor,'a long absence stops at the floor');
 });
 test('a runaway’s stats are frozen at the moment they left',()=>{
  assert.equal(statsAt(pet({away_since:new Date(now+5*HOUR)}),now+500*HOUR).hunger,60);

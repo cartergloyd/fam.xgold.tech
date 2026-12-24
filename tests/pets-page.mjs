@@ -112,20 +112,52 @@ test('the room draws, fits every width in light and dark, and a runaway leaves i
   await page.locator('#stage-note',{hasText:'ran away'}).waitFor();assert.equal(await page.locator('#bathe').isDisabled(),true);
  }finally{await done();}
 });
-test('personality, behavior, bond and memories show, and an older server still works',async()=>{
+const full=(doing)=>{const s=happy();s.pet={...s.pet,stats:{...s.pet.stats,thirst:80,exercise:40,social:55},nature:{primary:'shy',secondary:'curious'},feeling:'content',friendship:41,trust:33,usualFood:'carrot',
+  milestones:[{day:'2027-01-01',text:'came to live with you'}],tricks:[{id:'spin',label:'Spin',proficiency:85,mastered:true},{id:'sit',label:'Sit',proficiency:10,mastered:false}],toDiscover:4,reward:'treat',habitat:'grass and hay',
+  favorites:{food:'carrot',toy:'ball',sleep:'the bed',disliked:'dandelion'},relations:[{name:'Ann',kind:'player',affinity:2,met:2},{name:'Biscuit',kind:'pet',affinity:6,met:1}],collection:[{name:'an acorn'}],doing};
+  s.barrel.push({id:'shop:lamp',count:1});return s;};
+const doing=(move,pose,fx,until=5)=>({id:'x',move,pose,fx,look:false,line:'is being tested',until});
+test('an older server hides what it cannot answer',async()=>{
  const {browser,origin,done}=await launch();
  try{
-  let v=await open(browser,origin,happy);await v.page.locator('#stats .meter').first().waitFor();
-  assert.equal(await v.page.locator('#pet').isVisible(),false);assert.equal(await v.page.locator('#stats > div').count(),4);await v.context.close();
-  for(const [move,pose,fx] of [['spot',null,'hop'],['run',null,null],['owner','sit','hearts'],['corner','sit',null],['retreat',null,'turn'],['bed','sleep','sleep'],['furniture',null,'dig'],['stay',null,'spin']]){
-   v=await open(browser,origin,()=>{const s=happy();s.pet={...s.pet,nature:{primary:'shy',secondary:'curious'},friendship:41,usualFood:'carrot',milestones:[{day:'2027-01-01',text:'came to live with you'}],doing:{id:'x',move,pose,fx,look:false,line:'is being tested',until:5}};return s;});
+  const v=await open(browser,origin,happy);await v.page.locator('#stats .meter').first().waitFor();
+  assert.equal(await v.page.locator('#pet').isVisible(),false);assert.equal(await v.page.locator('#tab-tricks').isVisible(),false);assert.equal(await v.page.locator('#stats > div').count(),4);assert.deepEqual(v.errors,[]);
+ }finally{await done();}
+});
+test('every kind of behavior acts out',async()=>{
+ const {browser,origin,done}=await launch();
+ try{
+  for(const d of [['spot',null,'hop'],['run',null,'mimic'],['owner','sit','hearts'],['corner','sit',null],['retreat',null,'turn'],['bed','sleep','sleep'],['furniture',null,'dig'],['stay',null,'spin'],['barrel',null,'sound'],['neighbor',null,'nibble'],['front','sit',null]]){
+   const v=await open(browser,origin,()=>full(doing(...d)));
    await v.page.locator('#doing',{hasText:'Clover is being tested.'}).waitFor();await v.page.waitForTimeout(150);
-   assert.match(await v.page.locator('#lead').textContent(),/shy rabbit, with a curious streak/);
-   assert.match(await v.page.locator('#memories').textContent(),/Eats carrot most\.Clover came to live with you\./);
-   assert.equal(await v.page.locator('#stats > div').count(),5);
-   if(move==='bed')await shot(v.page,'napping');
-   await v.page.click('#pet');await v.page.waitForTimeout(100);assert.deepEqual(v.calls[0],['/pets/care',{action:'pet'}]);
-   assert.deepEqual(v.errors,[],move);await v.context.close();
+   if(d[0]==='bed')await shot(v.page,'napping');
+   assert.deepEqual(v.errors,[],d[0]);await v.context.close();
+  }
+ }finally{await done();}
+});
+test('personality, needs, tricks, room and memories',async()=>{
+ const {browser,origin,done}=await launch();
+ try{
+  for(const width of [375,1440]){
+   const v=await open(browser,origin,()=>full(doing('stay',null,null)),{width}),{page,calls}=v;
+   await page.locator('#stats .meter').first().waitFor();
+   assert.match(await page.locator('#lead').textContent(),/shy rabbit, with a curious streak\. Feeling content\./);
+   assert.equal(await page.locator('#stats > div').count(),9);
+   await page.click('#pet');await page.waitForTimeout(100);await page.click('#water');await page.waitForTimeout(100);
+   await page.click('#tab-tricks');await page.locator('#tricks .item',{hasText:'Spin'}).click();await page.waitForTimeout(100);await shot(page,'tricks-'+width);
+   await page.click('#tab-room');await page.locator('#stage').scrollIntoViewIfNeeded();await page.waitForTimeout(150);
+   const box=await page.locator('#stage').boundingBox();
+   const at=await page.evaluate(()=>{const v=document.getElementById('stage').view;return {x:v.ox,y:v.oy+v.scale*3.5};});
+   await page.mouse.click(box.x+at.x,box.y+at.y);
+   assert.equal(await page.locator('#across').inputValue(),'5');assert.equal(await page.locator('#back').inputValue(),'5');
+   await page.locator('#across').fill('2');await page.click('#place button');await page.waitForTimeout(100);await shot(page,'room-'+width);
+   await page.click('#tab-memories');assert.match(await page.locator('#memories').textContent(),/Not keen on dandelion.*Biscuit.*an acorn/s);await shot(page,'memories-'+width);
+   const sent=calls.map(c=>[c[0],c[1].action||c[1].trick||c[1].item]);
+   assert.deepEqual(sent,[['/pets/care','pet'],['/pets/care','water'],['/pets/train','spin'],['/pets/place','lamp']]);
+   assert.ok(calls[0][1].requestId);assert.deepEqual([calls[3][1].x,calls[3][1].z],[1,4]);
+   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'no sideways scroll at '+width);
+   for(const b of await page.locator('main button:visible').all())assert.ok((await b.boundingBox()).height>=43.5,'tap target');
+   assert.deepEqual(v.errors,[]);await v.context.close();
   }
  }finally{await done();}
 });

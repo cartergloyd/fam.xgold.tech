@@ -163,5 +163,19 @@ until_sql "a wolf can be the pet" "SELECT species FROM family_pets" "wolf"
 behave stay "'sit'" none
 sleep 8
 until_log "...and sits when it wants to" 'data get entity @e[type=minecraft:wolf,limit=1] Sitting' 'entity data: 1b$'
+# A bought bed is placed in the room, and a monster outside frightens the pet.
+cmd kill @e[type=minecraft:wolf]
+queue deliver '{"item":"lamp","material":"lantern","label":"Night lamp","price":100}'
+until_sql "a lamp arrives" "SELECT count(*)>0 FROM family_pets, jsonb_array_elements(barrel) i WHERE i->>'id'='shop:lamp'" "t"
+queue place '{"item":"lamp","material":"lantern","label":"Night lamp","dx":-2,"dz":-2}'
+until_log "a placed lamp stands in the room" 'execute if block -2 -59 -2 minecraft:lantern' 'Test passed'
+queue deliver '{"item":"bed","material":"red_bed","label":"Pet bed","price":150}'
+until_sql "a bed arrives" "SELECT count(*)>0 FROM family_pets, jsonb_array_elements(barrel) i WHERE i->>'id'='shop:bed'" "t"
+queue place '{"item":"bed","material":"red_bed","label":"Pet bed","dx":2,"dz":-2}'
+until_sql "the bed is taken from the barrel and placed" "SELECT status||' '||coalesce(message,'') FROM family_pet_commands WHERE args->>'item'='bed' AND type='place'" "done Pet bed is in the room."
+until_log "a placed bed has both halves" 'execute if block 2 -59 -2 minecraft:red_bed[part=foot] if block 2 -59 -1 minecraft:red_bed[part=head]' 'Test passed'
+cmd summon minecraft:zombie 6 -60 0 '{NoAI:1b,CustomName:"Boo",PersistenceRequired:1b}'
+until_sql "a monster close by frightens it" "SELECT behavior->>'id' IN ('shelter','reassure') FROM family_pets" "t"
+cmd kill @e[type=minecraft:zombie]
 echo "failures: $fails"
 exit $((fails > 0))

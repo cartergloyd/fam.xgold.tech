@@ -91,12 +91,15 @@
     $('title').textContent = pet.name + '.';
     // An older server sends no nature, behavior or bond; the page then shows what it always did.
     const kind = `${pet.adult ? '' : 'baby '}${next.rules.species[pet.species].label.toLowerCase()}`;
+    const feeling = !state.away && pet.feeling ? `Feeling ${pet.feeling}.` : mood(pet);
     $('lead').textContent = pet.nature
-      ? `Your ${pet.nature.primary} ${kind}, with a ${pet.nature.secondary} streak. ${mood(pet)}`
+      ? `Your ${pet.nature.primary} ${kind}, with a ${pet.nature.secondary} streak. ${feeling}`
       : `Your ${pet.personality} ${kind}. ${mood(pet)}`;
     $('doing').textContent = pet.doing ? `${pet.name} ${pet.doing.line}.` : '';
-    $('pet').hidden = pet.friendship === undefined;
-    memories(pet);
+    $('quick').hidden = pet.friendship === undefined;
+    // Tabs that need what only a newer server sends.
+    for (const name of ['tricks', 'room', 'memories']) $('tab-' + name).hidden = !pet.tricks;
+    if (pet.tricks) { tricks(pet); memories(pet); room(next); }
     $('stage').setAttribute('aria-label', `${pet.name} the ${pet.species} in ${next.room ? 'the room you built' : 'a patch of grass'}. ${mood(pet)}`);
     stats(pet);
     notes(next);
@@ -111,7 +114,7 @@
       seenCommand = command.id;
     }
     const away = !!next.away;
-    for (const id of ['bathe', 'walk', 'pet']) $(id).disabled = away || !!mode;
+    for (const id of ['bathe', 'walk', 'pet', 'water']) $(id).disabled = away || !!mode;
     $('play').disabled = away || !!mode || !next.barrel.some(i => next.rules.shop[i.id.slice(5)]?.kind === 'toy');
   }
 
@@ -125,10 +128,15 @@
     return s.happiness > 75 ? 'Delighted.' : 'Doing fine.';
   }
 
+  // Label, value, and whether a low value is worth worrying about.
+  function meters(pet) {
+    const s = pet.stats, rows = [['Food', s.hunger, 1], ['Water', s.thirst, 1], ['Clean', s.hygiene, 1], ['Happy', s.happiness, 1], ['Energy', s.energy, 1],
+      ['Exercise', s.exercise, 1], ['Company', s.social, 1], ['Bond', pet.friendship], ['Trust', pet.trust]];
+    return rows.filter(row => row[1] !== undefined);
+  }
+
   function stats(pet) {
-    const list = $('stats');
-    const rows = [['Food', pet.stats.hunger], ['Clean', pet.stats.hygiene], ['Happy', pet.stats.happiness], ['Energy', pet.stats.energy]];
-    if (pet.friendship !== undefined) rows.push(['Bond', pet.friendship]);
+    const list = $('stats'), rows = meters(pet);
     if (list.children.length !== rows.length) {
       list.replaceChildren();
       for (const [label] of rows) {
@@ -141,19 +149,57 @@
         list.append(wrap);
       }
     }
-    rows.forEach(([, value], i) => {
+    rows.forEach(([, value, need], i) => {
       const wrap = list.children[i];
       wrap.querySelector('dt span:last-child').textContent = value;
-      wrap.querySelector('.meter').classList.toggle('low', i < 4 && value < 30); // a new bond is not a problem
+      wrap.querySelector('.meter').classList.toggle('low', !!need && value < 30);
       wrap.querySelector('i').style.width = value + '%';
     });
   }
 
+  function tricks(pet) {
+    const reward = { treat: 'a treat', fuss: 'a fuss', play: 'a game' }[pet.reward];
+    $('tricks-text').textContent = `${pet.toDiscover ? `Watch ${pet.name} to notice ${pet.toDiscover} more.` : `You have noticed everything ${pet.name} can do.`} After a success, ${reward} helps it stick.`;
+    const key = JSON.stringify([pet.tricks, pet.stats.energy < 10, state.away]);
+    if ($('tricks').dataset.key === key) return;
+    $('tricks').dataset.key = key;
+    const focused = document.activeElement?.dataset?.trick;
+    $('tricks').replaceChildren(...pet.tricks.map(t => {
+      const card = node('button', undefined, 'item'), meter = node('span', undefined, 'meter'), fill = node('i');
+      card.type = 'button';
+      card.dataset.trick = t.id;
+      card.disabled = !!state.away;
+      fill.style.width = t.proficiency + '%';
+      meter.append(fill);
+      card.append(node('small', t.mastered ? 'Mastered' : 'Learning', 'eyebrow'), node('strong', t.label), meter, node('small', `${t.proficiency}% · Tap to practice`));
+      card.addEventListener('click', () => act('/pets/train', { trick: t.id, requestId: crypto.randomUUID() }, r => say(r.message)));
+      return card;
+    }));
+    if (focused) $('tricks').querySelector(`[data-trick="${focused}"]`)?.focus();
+  }
+
   function memories(pet) {
-    const lines = [];
+    const f = pet.favorites, lines = [];
     if (pet.usualFood) lines.push(`Eats ${words(pet.usualFood).toLowerCase()} most.`);
-    for (const m of [...(pet.milestones || [])].reverse()) lines.push(`${pet.name} ${m.text}.`);
+    if (f.disliked) lines.push(`Not keen on ${words(f.disliked).toLowerCase()}.`);
+    if (f.toy) lines.push(`Likes the ${words('shop:' + f.toy).toLowerCase()} best.`);
+    if (f.sleep) lines.push(`Likes to sleep ${f.sleep === 'beside you' ? f.sleep : 'on ' + f.sleep}.`);
+    for (const r of pet.relations) lines.push(r.kind === 'pet' ? `Has met ${r.name}, the pet, ${r.met} ${r.met === 1 ? 'time' : 'times'}.` : r.affinity > 0 ? `Knows ${r.name}.` : `Is wary of ${r.name}.`);
+    if (pet.collection.length) lines.push(`Collection: ${pet.collection.map(c => c.name).join(', ')}.`);
+    for (const m of [...pet.milestones].reverse()) lines.push(`${pet.name} ${m.text}.`);
     $('memories').replaceChildren(...lines.map(line => node('li', line)));
+  }
+
+  function room(next) {
+    const { pet, barrel, rules } = next, pieces = barrel.filter(i => rules.shop[i.id.slice(5)]?.kind === 'furniture');
+    const key = JSON.stringify(pieces);
+    if ($('piece').dataset.key !== key) {
+      $('piece').dataset.key = key;
+      $('piece').replaceChildren(...pieces.map(i => Object.assign(node('option', `${words(i.id)} × ${i.count}`), { value: i.id.slice(5) })));
+      if (!pieces.length) $('piece').append(Object.assign(node('option', 'Buy one in the Shop'), { value: '' }));
+    }
+    $('place').querySelector('button').disabled = !pieces.length || !next.serverOnline || !next.home || next.command?.status === 'pending';
+    $('habitat').textContent = pet.habitat ? `${next.rules.species[pet.species].label}s like ${pet.habitat}.` : '';
   }
 
   function notes(next) {
@@ -243,6 +289,8 @@
     if (!spots.length) return null;
     const near = [...spots].sort((a, b) => window.petDraw.depth(b, turns) - window.petDraw.depth(a, turns));
     if (move === 'spot' || move === 'run') return middleOf(any(spots));
+    if (move === 'barrel') return middleOf([...spots].sort((a, b) => Math.hypot(a.x - 4, a.z - 4) - Math.hypot(b.x - 4, b.z - 4))[0]);
+    if (move === 'neighbor') return middleOf(any([...spots].sort((a, b) => b.x - a.x).slice(0, 4)));
     if (move === 'owner' || move === 'front') return middleOf(any(near.slice(0, 5))); // you are in front of the screen
     if (move === 'retreat') return middleOf(any(near.slice(-5)));
     if (move === 'corner') {
@@ -352,6 +400,8 @@
       const doing = state.away ? null : pet.doing;
       if (doing) follow(dt, doing); else wander(dt);
       const look = doing ? acted(doing, time, extras) : { squash: 1, hop: 0, facing };
+      // Where the next piece would go.
+      if (!$('panel-room').hidden) extras.push([$('across').value - 1 + 0.1, 1, $('back').value - 1 + 0.1, 0.8, 0.06, 0.8, '#2997ff']);
       const hop = pet.species === 'rabbit' && target && !calm.matches ? Math.abs(Math.sin(time / 110)) * 0.22 : look.hop;
       scene = { room: state.room, turns, ceiling, extras, pet: state.away ? null : { ...pet, scale: size, ...spot, y: spot.y + hop, facing: look.facing, squash: look.squash } };
     }
@@ -378,7 +428,7 @@
     mode = null; progress = 0; hearts = 40;
     $('scrub').hidden = true;
     $('stage').classList.remove('scrubbing');
-    for (const id of ['bathe', 'walk', 'pet']) $(id).disabled = false;
+    for (const id of ['bathe', 'walk', 'pet', 'water']) $(id).disabled = false;
     $('walk-text').textContent = 'A walk lifts their mood and takes some energy.';
     say(text);
     built = '';
@@ -405,7 +455,7 @@
     mode = 'bath'; progress = 0; target = null;
     $('scrub').hidden = false; $('scrub').textContent = 'Scrub · 0%';
     $('stage').classList.add('scrubbing');
-    $('bathe').disabled = $('walk').disabled = $('play').disabled = $('pet').disabled = true;
+    $('bathe').disabled = $('walk').disabled = $('play').disabled = $('pet').disabled = $('water').disabled = true;
     $('doing').textContent = '';
     say(`Rub ${state.pet.name} to scrub, or press Scrub.`);
   });
@@ -428,9 +478,19 @@
     const food = e.dataTransfer.getData('text/plain');
     if (food && state?.barrel.some(i => i.id === food)) feed(food);
   });
-  const care = action => act('/pets/care', { action }, r => { say(r.message + (r.coins ? ` +${r.coins} coins` : '')); hearts = 40; });
+  const care = action => act('/pets/care', { action, requestId: crypto.randomUUID() }, r => { say(r.message + (r.coins ? ` +${r.coins} coins` : '')); hearts = 40; });
   $('play').addEventListener('click', () => care('play'));
   $('pet').addEventListener('click', () => care('pet'));
+  $('water').addEventListener('click', () => care('water'));
+  $('stage').addEventListener('click', e => {
+    if ($('panel-room').hidden || mode) return;
+    const box = $('stage').getBoundingClientRect(), cell = window.petDraw.cellAt($('stage'), e.clientX - box.left, e.clientY - box.top);
+    if (cell) { $('across').value = cell.x + 1; $('back').value = cell.z + 1; }
+  });
+  $('place').addEventListener('submit', e => {
+    e.preventDefault();
+    act('/pets/place', { item: $('piece').value, x: Number($('across').value) - 1, z: Number($('back').value) - 1 }, () => say('Carrying it in…'));
+  });
   $('walk').addEventListener('click', async () => {
     const result = await act('/pets/care', { action: 'walk' });
     if (!result) return;
@@ -444,6 +504,7 @@
     act('/pets/trade', { diamonds: Number($('diamonds').value) }, () => say('Counting diamonds in the barrel…'));
   });
   const tabs = [...document.querySelectorAll('[role="tab"]')];
+  const shown = () => tabs.filter(t => !t.hidden);
   function pick(tab) {
     for (const t of tabs) {
       const on = t === tab;
@@ -452,12 +513,12 @@
       $(t.getAttribute('aria-controls')).hidden = !on;
     }
   }
-  tabs.forEach((tab, i) => {
+  tabs.forEach(tab => {
     tab.addEventListener('click', () => pick(tab));
     tab.addEventListener('keydown', e => {
       const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
       if (!step) return;
-      const next = tabs[(i + step + tabs.length) % tabs.length];
+      const open = shown(), next = open[(open.indexOf(tab) + step + open.length) % open.length];
       pick(next); next.focus();
     });
   });

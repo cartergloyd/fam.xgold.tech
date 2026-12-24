@@ -153,10 +153,12 @@
     ctx.clearRect(0, 0, width, height);
     const turns = scene.turns || 0, mid = SIZE / 2;
     // The viewer can lower the ceiling to see into a tall or roofed space.
+    const view = canvas.view = { turns };
     const list = blocks(scene.room).filter(b => b.y <= (scene.ceiling ?? LAYERS));
     const top = Math.max(2, ...list.map(b => b.y + 1));
     const scale = Math.min(width / (SIZE * 2 + 1), height / (SIZE + top + 1));
     const ox = width / 2, oy = (height - (SIZE + top) * scale) / 2 + top * scale;
+    Object.assign(view, { ox, oy, scale });
 
     const floor = [], things = [];
     for (const b of list) {
@@ -200,5 +202,14 @@
   /** The top of every block whose name passes the test, e.g. a bed to curl up on. */
   const find = (room, test) => blocks(room).filter(b => b.name && test(b)).map(b => ({ x: b.x, z: b.z, y: b.y + b.h }));
 
-  window.petDraw = { render, walkable, depth, find };
+  /** Which floor square a point on the canvas is over, or null. */
+  function cellAt(canvas, sx, sy) {
+    const view = canvas.view;
+    if (!view?.scale) return null;
+    const u = (sx - view.ox) / view.scale, v = (sy - view.oy) / view.scale + 1; // the top of the floor is one up
+    const [x, , z] = rotate([v + u / 2, 0, v - u / 2, 0, 0, 0, ''], (4 - view.turns) % 4, SIZE / 2, SIZE / 2);
+    return x >= 0 && x < SIZE && z >= 0 && z < SIZE ? { x: Math.floor(x), z: Math.floor(z) } : null;
+  }
+
+  window.petDraw = { render, walkable, depth, find, cellAt };
 })();

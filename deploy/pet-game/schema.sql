@@ -36,6 +36,15 @@ ALTER TABLE family_pets ADD COLUMN IF NOT EXISTS traits jsonb;
 ALTER TABLE family_pets ADD COLUMN IF NOT EXISTS friendship real NOT NULL DEFAULT 0;
 ALTER TABLE family_pets ADD COLUMN IF NOT EXISTS behavior jsonb;
 ALTER TABLE family_pets ADD COLUMN IF NOT EXISTS memory jsonb;
+ALTER TABLE family_pets ADD COLUMN IF NOT EXISTS thirst real NOT NULL DEFAULT 100;
+ALTER TABLE family_pets ADD COLUMN IF NOT EXISTS social real NOT NULL DEFAULT 100;
+ALTER TABLE family_pets ADD COLUMN IF NOT EXISTS exercise real NOT NULL DEFAULT 100;
+ALTER TABLE family_pets ADD COLUMN IF NOT EXISTS trust real NOT NULL DEFAULT 30;
+ALTER TABLE family_pets ADD COLUMN IF NOT EXISTS familiarity real NOT NULL DEFAULT 0;
+ALTER TABLE family_pets ADD COLUMN IF NOT EXISTS tricks jsonb;
+ALTER TABLE family_pets ADD COLUMN IF NOT EXISTS version integer NOT NULL DEFAULT 0;
+ALTER TABLE family_pet_commands DROP CONSTRAINT IF EXISTS family_pet_commands_type_check;
+ALTER TABLE family_pet_commands ADD CONSTRAINT family_pet_commands_type_check CHECK(type IN ('feed','deliver','trade','place'));
 -- One barrel action at a time per pet, so coins and food can't be spent twice.
 CREATE UNIQUE INDEX IF NOT EXISTS family_pet_commands_pending ON family_pet_commands(pet_id) WHERE status='pending';
 ALTER TABLE family_pets OWNER TO fam;
