@@ -1,0 +1,35 @@
+{
+  "open": false,
+  "timezone": "America/Chicago",
+  "decayPerHour": { "hunger": 2, "hygiene": 1, "happiness": 1.5 },
+  "energyPerHour": 10,
+  "runawayDays": 7,
+  "runawayDistance": [100, 300],
+  "returnStatFloor": 50,
+  "adultAfterCareDays": 7,
+  "dailyCoins": 10,
+  "coinsPerDiamond": 100,
+  "feed": { "hunger": 25, "favoriteHunger": 35, "favoriteHappiness": 10, "treatHunger": 10, "treatHappiness": 20, "fullAt": 95 },
+  "bathe": { "happiness": 5, "cleanAt": 90 },
+  "walk": { "minEnergy": 20, "energy": -25, "happiness": 25, "hygiene": -10, "cooldownMinutes": 60 },
+  "play": { "minEnergy": 10, "energy": -10, "happiness": 15, "cooldownMinutes": 30 },
+  "personalities": ["playful", "shy", "lazy", "curious"],
+  "species": {
+    "rabbit": { "label": "Rabbit", "favorite": "carrot", "foods": ["carrot", "golden_carrot", "dandelion"] },
+    "cat": { "label": "Cat", "favorite": "salmon", "foods": ["salmon", "cod", "cooked_salmon", "cooked_cod"] },
+    "wolf": { "label": "Wolf", "favorite": "cooked_beef", "foods": ["cooked_beef", "cooked_porkchop", "cooked_chicken", "cooked_mutton"] },
+    "fox": { "label": "Fox", "favorite": "sweet_berries", "foods": ["sweet_berries", "glow_berries", "cooked_chicken"] },
+    "parrot": { "label": "Parrot", "favorite": "wheat_seeds", "foods": ["wheat_seeds", "melon_seeds", "pumpkin_seeds", "beetroot_seeds"] }
+  },
+  "shop": {
+    "treat": { "label": "Pet treat", "kind": "food", "price": 20, "material": "cookie" },
+    "ball": { "label": "Bouncy ball", "kind": "toy", "price": 60, "material": "slime_ball" },
+    "rope": { "label": "Tug rope", "kind": "toy", "price": 60, "material": "string" },
+    "collar": { "label": "Red collar", "kind": "accessory", "price": 80, "material": "red_dye" },
+    "bow": { "label": "Blue bow", "kind": "accessory", "price": 80, "material": "blue_dye" },
+    "hat": { "label": "Party hat", "kind": "accessory", "price": 120, "material": "yellow_dye" },
+    "bed": { "label": "Pet bed", "kind": "furniture", "price": 150, "material": "red_bed" },
+    "post": { "label": "Scratching post", "kind": "furniture", "price": 100, "material": "oak_fence" },
+    "lamp": { "label": "Night lamp", "kind": "furniture", "price": 100, "material": "lantern" }
+  }
+}

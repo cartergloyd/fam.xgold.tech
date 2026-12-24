@@ -1,0 +1,9 @@
+name: FamilyPets
+version: '1.0.0'
+main: tech.xgold.familypets.FamilyPets
+api-version: '1.21'
+description: Pets shared with fam.xgold.tech/pets.
+commands:
+  pet:
+    description: Claim a pet room or check on your pet.
+    usage: /pet claim | /pet stats | /pet unclaim

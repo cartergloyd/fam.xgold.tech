@@ -1,0 +1,34 @@
+-- Family Pets. Safe to run again. Apply to the fam database.
+BEGIN;
+ALTER TABLE family_users ADD COLUMN IF NOT EXISTS pets_tester boolean NOT NULL DEFAULT false;
+CREATE TABLE IF NOT EXISTS family_pets (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ user_id uuid NOT NULL UNIQUE REFERENCES family_users(id),
+ species text NOT NULL, name text NOT NULL CHECK(length(name) BETWEEN 1 AND 16), personality text NOT NULL,
+ hunger real NOT NULL, hygiene real NOT NULL, happiness real NOT NULL, energy real NOT NULL,
+ stats_at timestamptz NOT NULL, last_care_at timestamptz NOT NULL,
+ care_days integer NOT NULL DEFAULT 0, care_day text, walked_at timestamptz, played_at timestamptz, accessory text,
+ away_since timestamptz, away_x integer, away_z integer,
+ world text, x integer, y integer, z integer,
+ room jsonb, barrel jsonb NOT NULL DEFAULT '[]'::jsonb,
+ date_created timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS family_pet_ledger (
+ id bigserial PRIMARY KEY, pet_id uuid NOT NULL REFERENCES family_pets(id),
+ delta integer NOT NULL, reason text NOT NULL, key text NOT NULL UNIQUE,
+ date_created timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS family_pet_commands (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(), pet_id uuid NOT NULL REFERENCES family_pets(id),
+ type text NOT NULL CHECK(type IN ('feed','deliver','trade')), args jsonb NOT NULL,
+ status text NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','done','failed')), message text,
+ date_created timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now()
+);
+-- One barrel action at a time per pet, so coins and food can't be spent twice.
+CREATE UNIQUE INDEX IF NOT EXISTS family_pet_commands_pending ON family_pet_commands(pet_id) WHERE status='pending';
+ALTER TABLE family_pets OWNER TO fam;
+ALTER TABLE family_pet_ledger OWNER TO fam;
+ALTER TABLE family_pet_commands OWNER TO fam;
+-- Playtesters. To open the game to every linked member, set "open": true in pets-rules.json.
+UPDATE family_users SET pets_tester=true WHERE name IN ('Carter','Marisa');
+COMMIT;

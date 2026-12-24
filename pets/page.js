@@ -1,0 +1,373 @@
+/* Family Pets. The server owns every rule; this page shows the pet and asks for things to happen. */
+(() => {
+  'use strict';
+  const BASE = 'https://fam-api.xgold.tech/family';
+  const $ = id => document.getElementById(id);
+  const node = (tag, text, cls) => { const n = document.createElement(tag); if (text !== undefined) n.textContent = text; if (cls) n.className = cls; return n; };
+  const words = id => id.startsWith('shop:') ? (state?.rules.shop[id.slice(5)]?.label || id.slice(5)) : id.replaceAll('_', ' ').replace(/^./, c => c.toUpperCase());
+  const calm = matchMedia('(prefers-reduced-motion: reduce)');
+  let state = null, busy = false, seenCommand = null, timer = 0, built = '';
+  // What is on the canvas: where the pet is, and any activity (bath or walk) taking over.
+  let turns = 0, spot = null, target = null, pause = 0, facing = 0, spots = [], mode = null, progress = 0, hearts = 0, center = null;
+
+  // ---- Talking to the server ------------------------------------------------------------------
+  const session = () => { try { return JSON.parse(localStorage.getItem('family-session')); } catch { return null; } };
+  const signedIn = () => { const s = session(); return !!s?.token && s.name === window.familyAccount.current?.name; };
+  async function api(path, body) {
+    const r = await fetch(BASE + path, {
+      method: body ? 'POST' : 'GET', credentials: 'omit', cache: 'no-store', signal: AbortSignal.timeout(15000),
+      headers: { Accept: 'application/json', 'X-Family-Session': session().token, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    let data;
+    try { data = await r.json(); } catch { data = {}; }
+    if (!r.ok) throw Object.assign(Error(data.error || 'Family Pets is temporarily unavailable.'), { status: r.status, missing: r.status === 404 && !data.error });
+    return data;
+  }
+  function say(text, error = false) { $('message').textContent = text; $('message').classList.toggle('error', error); }
+
+  async function load() {
+    clearTimeout(timer);
+    try { await window.familyAccount.ready; } catch { /* the sign-in dialog reports this itself */ }
+    if (!signedIn()) return gate('Meet your pet.', 'Sign in with your family email and PIN.', 'signin');
+    try {
+      if (!busy) show(await api('/pets/me'));
+    } catch (e) {
+      if (e.status === 401) { localStorage.removeItem('family-session'); return gate('Meet your pet.', 'Sign in again to continue.', 'signin'); }
+      // The website can be newer than the server it talks to.
+      if (e.missing) return gate('Coming soon.', 'Family Pets is still being set up.');
+      say(e.message, true);
+    }
+    const waiting = state?.command?.status === 'pending';
+    clearTimeout(timer); // overlapping loads must leave one loop, not two
+    timer = setTimeout(() => (document.hidden ? null : load()), waiting ? 1500 : 8000);
+  }
+
+  async function act(path, body, done) {
+    if (busy) return null;
+    busy = true;
+    say('');
+    try {
+      const result = await api(path, body);
+      show(result.state || result);
+      if (done) done(result);
+      return result;
+    } catch (e) {
+      say(e.message, true);
+      return null;
+    } finally {
+      busy = false;
+      load();
+    }
+  }
+
+  // ---- Showing it -----------------------------------------------------------------------------
+  function gate(title, text, action) {
+    state = null; built = '';
+    $('title').textContent = 'Family Pets';
+    $('lead').textContent = 'A pet that lives in your Minecraft world.';
+    $('game').hidden = $('adopt').hidden = true;
+    $('gate-card').hidden = false;
+    $('gate-title').textContent = title;
+    $('gate-text').textContent = text;
+    $('signin').hidden = action !== 'signin';
+    $('link-mc').hidden = action !== 'link';
+    say('');
+  }
+
+  function show(next) {
+    const first = !state;
+    state = next;
+    if (next.status === 'closed') return gate('Coming soon.', 'Family Pets is being playtested.');
+    if (next.status === 'unlinked') return gate('Link Minecraft first.', 'Add your Java or Bedrock account on the Minecraft page, under Join.', 'link');
+    $('gate-card').hidden = true;
+    $('adopt').hidden = next.status !== 'new';
+    $('game').hidden = next.status !== 'ok';
+    if (next.status === 'new') return adoptForm();
+    const { pet } = next;
+    $('title').textContent = pet.name + '.';
+    $('lead').textContent = `Your ${pet.personality} ${pet.adult ? '' : 'baby '}${next.rules.species[pet.species].label.toLowerCase()}. ${mood(pet)}`;
+    $('stage').setAttribute('aria-label', `${pet.name} the ${pet.species} in ${next.room ? 'the room you built' : 'a patch of grass'}. ${mood(pet)}`);
+    stats(pet);
+    notes(next);
+    // Rebuild the lists only when what they show changes, so focus stays put between refreshes.
+    const key = JSON.stringify([next.barrel, next.coins, next.command?.status, pet.accessory, next.serverOnline, next.away, !!next.home]);
+    if (key !== built) { built = key; foods(next); shop(next); }
+    spots = window.petDraw.walkable(next.room);
+    if (!spot || !spots.some(s => s.x + 0.5 === spot.x && s.z + 0.5 === spot.z) && !target) place();
+    const command = next.command;
+    if (command && command.id !== seenCommand && command.status !== 'pending') {
+      if (!first && command.message) { say(command.message, command.status === 'failed'); if (command.type === 'feed' && command.status === 'done') hearts = 40; }
+      seenCommand = command.id;
+    }
+    const away = !!next.away;
+    for (const id of ['bathe', 'walk']) $(id).disabled = away || !!mode;
+    $('play').disabled = away || !!mode || !next.barrel.some(i => next.rules.shop[i.id.slice(5)]?.kind === 'toy');
+  }
+
+  function mood(pet) {
+    const s = pet.stats;
+    if (state?.away) return 'Ran away.';
+    if (s.hunger < 30) return 'Very hungry.';
+    if (s.hygiene < 30) return 'Needs a bath.';
+    if (s.happiness < 30) return 'Feeling lonely.';
+    if (s.energy < 20) return 'Sleepy.';
+    return s.happiness > 75 ? 'Delighted.' : 'Doing fine.';
+  }
+
+  function stats(pet) {
+    const list = $('stats');
+    const rows = [['Food', pet.stats.hunger], ['Clean', pet.stats.hygiene], ['Happy', pet.stats.happiness], ['Energy', pet.stats.energy]];
+    if (!list.children.length) {
+      for (const [label] of rows) {
+        const wrap = node('div'), dt = node('dt'), dd = node('dd'), meter = node('span', undefined, 'meter');
+        dt.append(node('span', label), node('span'));
+        meter.append(node('i'));
+        meter.setAttribute('aria-hidden', 'true');
+        dd.append(meter);
+        wrap.append(dt, dd);
+        list.append(wrap);
+      }
+    }
+    rows.forEach(([, value], i) => {
+      const wrap = list.children[i];
+      wrap.querySelector('dt span:last-child').textContent = value;
+      wrap.querySelector('.meter').classList.toggle('low', value < 30);
+      wrap.querySelector('i').style.width = value + '%';
+    });
+  }
+
+  function notes(next) {
+    const note = $('stage-note'), { pet } = next;
+    let text = '';
+    if (next.away) text = `${pet.name} ran away. Search around x ${next.away.x}, z ${next.away.z} with ${words(next.rules.species[pet.species].favorite).toLowerCase()} in hand.`;
+    else if (!next.home) text = `${pet.name} needs a room. In Minecraft, place a barrel, look at it and type /pet claim.`;
+    else if (!next.room) text = 'Visit your room in Minecraft once so it can appear here.';
+    note.textContent = text;
+    note.hidden = !text;
+    $('barrel-line').textContent = !next.home ? '' : !next.serverOnline ? 'The Minecraft server is offline. Walks and baths still work.'
+      : `Barrel: ${next.barrel.map(i => `${words(i.id)} × ${i.count}`).join(', ') || 'empty'}.`;
+  }
+
+  function foods(next) {
+    const shelf = $('foods'), species = next.rules.species[next.pet.species];
+    const waiting = next.command?.status === 'pending';
+    const stocked = next.barrel.filter(i => i.id === 'shop:treat' || species.foods.includes(i.id));
+    shelf.replaceChildren(...stocked.map(item => {
+      const card = node('button', undefined, 'item');
+      card.type = 'button';
+      card.draggable = true;
+      card.disabled = waiting || !!next.away || !next.serverOnline;
+      if (item.id === species.favorite) card.append(node('small', 'Favorite', 'eyebrow'));
+      card.append(node('strong', words(item.id)), node('small', `${item.count} in the barrel`));
+      card.addEventListener('click', () => feed(item.id));
+      card.addEventListener('dragstart', e => e.dataTransfer.setData('text/plain', item.id));
+      return card;
+    }));
+    if (!stocked.length) shelf.append(node('p', `Put ${species.foods.slice(0, 2).map(f => words(f).toLowerCase()).join(' or ')} in the barrel.`));
+  }
+
+  const feed = food => act('/pets/feed', { food }, () => say('Fetching it from the barrel…'));
+
+  function shop(next) {
+    const { rules, pet, barrel, coins } = next, waiting = next.command?.status === 'pending';
+    $('coins').textContent = `${coins} coins.`;
+    $('earn').textContent = `Earn ${rules.dailyCoins} a day for looking after ${pet.name}. A diamond is worth ${rules.coinsPerDiamond}.`;
+    $('trade').querySelector('button').disabled = waiting || !next.serverOnline || !next.home;
+    $('shop').replaceChildren(...Object.entries(rules.shop).map(([id, item]) => {
+      const owned = barrel.some(i => i.id === 'shop:' + id), wearable = item.kind === 'accessory' && owned;
+      const card = node('button', undefined, 'item');
+      card.type = 'button';
+      card.append(node('small', item.kind, 'eyebrow'), node('strong', item.label));
+      card.append(node('small', wearable ? (pet.accessory === id ? 'Wearing. Tap to take off.' : 'Tap to wear.') : `${item.price} coins${owned ? ' · in the barrel' : ''}`));
+      if (wearable) card.addEventListener('click', () => act('/pets/wear', { item: pet.accessory === id ? null : id }));
+      else {
+        card.disabled = waiting || !next.serverOnline || !next.home || coins < item.price;
+        card.addEventListener('click', () => act('/pets/buy', { item: id }, () => say('On its way to the barrel…')));
+      }
+      return card;
+    }));
+  }
+
+  function adoptForm() {
+    $('title').textContent = 'Family Pets';
+    $('lead').textContent = 'A pet that lives in your Minecraft world.';
+    const list = $('species');
+    if (list.children.length) return;
+    Object.entries(state.rules.species).forEach(([id, species], i) => {
+      const label = node('label'), input = node('input');
+      input.type = 'radio'; input.name = 'species'; input.value = id; input.checked = !i;
+      label.append(input, node('span', species.label));
+      list.append(label);
+    });
+  }
+
+  // ---- The canvas -----------------------------------------------------------------------------
+  function place() {
+    const home = spots.length ? spots[Math.floor(Math.random() * spots.length)] : { x: 4, z: 4, y: 1 };
+    spot = { x: home.x + 0.5, z: home.z + 0.5, y: home.y };
+    target = null;
+  }
+
+  // Walks to a neighbouring spot now and then. Reduced motion keeps the pet still.
+  function wander(dt) {
+    if (!target) {
+      pause -= dt;
+      if (pause > 0 || calm.matches) return;
+      const near = spots.filter(s => Math.abs(s.x + 0.5 - spot.x) + Math.abs(s.z + 0.5 - spot.z) === 1 && Math.abs(s.y - spot.y) <= 0.6);
+      pause = 0.6 + Math.random() * 3;
+      if (!near.length) return;
+      const next = near[Math.floor(Math.random() * near.length)];
+      target = { x: next.x + 0.5, z: next.z + 0.5, y: next.y };
+      facing = target.x > spot.x ? 3 : target.x < spot.x ? 1 : target.z > spot.z ? 0 : 2;
+      return;
+    }
+    const dx = target.x - spot.x, dz = target.z - spot.z, left = Math.hypot(dx, dz), step = dt * 1.2;
+    if (left <= step) { spot = target; target = null; return; }
+    spot = { x: spot.x + dx / left * step, z: spot.z + dz / left * step, y: target.y };
+  }
+
+  let last = 0;
+  function frame(time) {
+    requestAnimationFrame(frame);
+    const dt = Math.min(0.1, (time - last) / 1000);
+    if (dt < 1 / 40) return;
+    last = time;
+    if (state?.status !== 'ok' || !spot) return;
+    const { pet } = state, size = (pet.adult ? 1.7 : 1.2);
+    const extras = [];
+    let scene;
+    if (mode === 'walk') {
+      progress += dt / 10;
+      const offset = calm.matches ? 0 : progress * 30;
+      // A lane of path through grass, scrolling past, with a few trees.
+      const cells = [];
+      for (let z = 0; z < 9; z++) for (let x = 0; x < 9; x++) cells.push(x >= 3 && x <= 5 ? 1 : (Math.floor(z + offset) + x) % 2 ? 2 : 3);
+      for (let y = 1; y < 7; y++) for (let z = 0; z < 9; z++) for (let x = 0; x < 9; x++) {
+        const tree = (x === 1 || x === 7) && (Math.floor(z + offset) + x) % 5 === 0;
+        cells.push(tree && y <= 2 ? 4 : tree && y === 3 ? 5 : 0);
+      }
+      const room = { cells, palette: [{ c: '#b9975b', h: 1 }, { c: '#6fae4a', h: 1 }, { c: '#66a343', h: 1 }, { c: '#7a5a35', h: 1, s: 1 }, { c: '#3f7f34', h: 1 }] };
+      const hop = calm.matches ? 0 : Math.abs(Math.sin(time / 140)) * 0.18;
+      scene = { room, turns: 0, pet: { ...pet, scale: size, x: 4.5, z: 5, y: 1 + hop, facing: 0 } };
+      if (progress >= 1) endMode(`${pet.name} had a great walk.`);
+    } else if (mode === 'bath') {
+      // A tub around the pet, with suds that build up as you scrub.
+      for (let i = 0; i < Math.floor(progress / 4); i++) {
+        const a = i * 2.4, r = 0.25 + (i % 5) * 0.11;
+        extras.push([spot.x + Math.cos(a) * r - 0.08, spot.y + 0.05 + (i % 7) * 0.09, spot.z + Math.sin(a) * r - 0.08, 0.16, 0.16, 0.16, '#eaf6ff']);
+      }
+      extras.push([spot.x - 0.75, spot.y, spot.z + 0.6, 1.5, 0.3, 0.15, '#c8d1da'], [spot.x + 0.6, spot.y, spot.z - 0.75, 0.15, 0.3, 1.5, '#c8d1da']);
+      scene = { room: state.room, turns, pet: { ...pet, scale: size, ...spot, facing }, extras };
+    } else {
+      wander(dt);
+      const hop = pet.species === 'rabbit' && target && !calm.matches ? Math.abs(Math.sin(time / 110)) * 0.22 : 0;
+      scene = { room: state.room, turns, pet: state.away ? null : { ...pet, scale: size, ...spot, y: spot.y + hop, facing } };
+    }
+    center = window.petDraw.render($('stage'), scene);
+    if (hearts > 0 && center && !state.away) {
+      const ctx = $('stage').getContext('2d');
+      hearts -= dt * 20;
+      ctx.fillStyle = '#ff375f';
+      for (let i = 0; i < 5; i++) {
+        const x = center.x + (i - 2) * center.scale * 0.6, y = center.y - center.scale - (calm.matches ? 0 : (40 - hearts) * 1.2) - (i % 2) * 12;
+        ctx.font = '18px sans-serif';
+        ctx.fillText('♥', x - 6, y);
+      }
+    }
+  }
+
+  function endMode(text) {
+    mode = null; progress = 0; hearts = 40;
+    $('scrub').hidden = true;
+    $('stage').classList.remove('scrubbing');
+    for (const id of ['bathe', 'walk']) $(id).disabled = false;
+    $('walk-text').textContent = 'A walk lifts their mood and takes some energy.';
+    say(text);
+    built = '';
+    load();
+  }
+
+  async function scrub(amount) {
+    if (mode !== 'bath' || progress >= 100) return;
+    progress = Math.min(100, progress + amount);
+    $('scrub').textContent = progress >= 100 ? 'Rinsing…' : `Scrub · ${Math.round(progress)}%`;
+    if (progress < 100) return;
+    const result = await act('/pets/care', { action: 'bathe' });
+    endMode(result ? result.message + (result.coins ? ` +${result.coins} coins` : '') : $('message').textContent);
+    if (!result) { $('message').classList.add('error'); hearts = 0; }
+  }
+
+  // ---- Wiring ---------------------------------------------------------------------------------
+  $('signin').addEventListener('click', () => window.familyAccount.show());
+  $('adopt').addEventListener('submit', e => {
+    e.preventDefault();
+    const data = new FormData(e.currentTarget);
+    act('/pets/adopt', { species: data.get('species'), name: data.get('name') });
+  });
+  $('turn').addEventListener('click', () => { turns = (turns + 1) % 4; });
+  $('bathe').addEventListener('click', () => {
+    if (state.pet.stats.hygiene >= 90) return say(`${state.pet.name} is already clean.`, true);
+    mode = 'bath'; progress = 0; target = null;
+    $('scrub').hidden = false; $('scrub').textContent = 'Scrub · 0%';
+    $('stage').classList.add('scrubbing');
+    $('bathe').disabled = $('walk').disabled = $('play').disabled = true;
+    say(`Rub ${state.pet.name} to scrub, or press Scrub.`);
+  });
+  $('scrub').addEventListener('click', () => scrub(20));
+  let rubbing = null;
+  $('stage').addEventListener('pointerdown', e => { if (mode === 'bath') rubbing = [e.clientX, e.clientY]; });
+  addEventListener('pointerup', () => { rubbing = null; });
+  addEventListener('pointercancel', () => { rubbing = null; });
+  $('stage').addEventListener('pointermove', e => {
+    if (!rubbing || mode !== 'bath' || !center) return;
+    const box = $('stage').getBoundingClientRect(), moved = Math.hypot(e.clientX - rubbing[0], e.clientY - rubbing[1]);
+    rubbing = [e.clientX, e.clientY];
+    if (Math.hypot(e.clientX - box.left - center.x, e.clientY - box.top - center.y) < center.scale * 2.2) scrub(moved / 12);
+  });
+  $('stage').addEventListener('dragover', e => { e.preventDefault(); $('stage').classList.add('drop'); });
+  $('stage').addEventListener('dragleave', () => $('stage').classList.remove('drop'));
+  $('stage').addEventListener('drop', e => {
+    e.preventDefault();
+    $('stage').classList.remove('drop');
+    const food = e.dataTransfer.getData('text/plain');
+    if (food && state?.barrel.some(i => i.id === food)) feed(food);
+  });
+  const care = action => act('/pets/care', { action }, r => { say(r.message + (r.coins ? ` +${r.coins} coins` : '')); hearts = 40; });
+  $('play').addEventListener('click', () => care('play'));
+  $('walk').addEventListener('click', async () => {
+    const result = await act('/pets/care', { action: 'walk' });
+    if (!result) return;
+    mode = 'walk'; progress = 0;
+    $('walk').disabled = $('bathe').disabled = true;
+    $('walk-text').textContent = `Strolling with ${state.pet.name}…` + (result.coins ? ` +${result.coins} coins` : '');
+    $('stage').scrollIntoView({ block: 'center', behavior: calm.matches ? 'auto' : 'smooth' });
+  });
+  $('trade').addEventListener('submit', e => {
+    e.preventDefault();
+    act('/pets/trade', { diamonds: Number($('diamonds').value) }, () => say('Counting diamonds in the barrel…'));
+  });
+  const tabs = [...document.querySelectorAll('[role="tab"]')];
+  function pick(tab) {
+    for (const t of tabs) {
+      const on = t === tab;
+      t.setAttribute('aria-selected', on);
+      t.tabIndex = on ? 0 : -1;
+      $(t.getAttribute('aria-controls')).hidden = !on;
+    }
+  }
+  tabs.forEach((tab, i) => {
+    tab.addEventListener('click', () => pick(tab));
+    tab.addEventListener('keydown', e => {
+      const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+      if (!step) return;
+      const next = tabs[(i + step + tabs.length) % tabs.length];
+      pick(next); next.focus();
+    });
+  });
+  addEventListener('family-account-change', () => { state = null; built = ''; load(); });
+  addEventListener('storage', e => { if (e.key === 'family-session') load(); });
+  addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
+  requestAnimationFrame(frame);
+  load();
+})();

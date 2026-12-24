@@ -1,0 +1,116 @@
+// The API against a real PostgreSQL: the whole life of a pet. Run with test.sh.
+import assert from 'node:assert/strict';
+import { app, database, SECRET, PLUGIN, RULES } from './harness.mjs';
+import { issueSession } from './hub-session.js';
+
+let now = Date.parse('2027-01-10T18:00:00Z');
+const call = app({ now: () => now });
+const later = hours => { now += hours * 3600000; };
+const user = async name => database('family_users').where({ name }).first();
+const [carter, stranger] = [await user('Carter'), await user('Stranger')];
+const web = u => ({ 'X-Family-Session': issueSession(u, SECRET, now), Origin: 'https://fam.xgold.tech' });
+const bot = { 'X-Pets-Secret': PLUGIN };
+const me = async () => (await call('GET', '/pets/me', web(carter))).data;
+const ok = (r, status = 200) => { assert.equal(r.status, status, JSON.stringify(r.data)); return r.data; };
+const no = (r, status, pattern) => { assert.equal(r.status, status, JSON.stringify(r.data)); if (pattern) assert.match(r.data.error, pattern); };
+const uuid = carter.mc_java_uuid;
+const pending = async () => ok(await call('GET', '/pets/server/state', bot)).commands;
+const report = (id, good, barrel, message) => call('POST', '/pets/server/result', bot, { id, ok: good, barrel, message });
+const barrel = [{ id: 'carrot', count: 4 }, { id: 'diamond', count: 3 }];
+
+// Who gets in
+no(await call('GET', '/pets/me', {}), 401);
+assert.equal(ok(await call('GET', '/pets/me', web(stranger))).status, 'closed');
+no(await call('POST', '/pets/adopt', web(stranger), { species: 'cat', name: 'Nope' }), 403);
+no(await call('GET', '/pets/server/state', { 'X-Pets-Secret': 'wrong-plugin-secret' }), 403);
+no(await call('POST', '/pets/adopt', { ...web(carter), Origin: 'https://evil.example' }, { species: 'cat', name: 'X' }), 403);
+
+// Adopt
+assert.equal((await me()).status, 'new');
+no(await call('POST', '/pets/adopt', web(carter), { species: 'constructor', name: 'X' }), 400);
+no(await call('POST', '/pets/adopt', web(carter), { species: 'rabbit', name: '<b>' }), 400);
+let state = ok(await call('POST', '/pets/adopt', web(carter), { species: 'rabbit', name: 'Clover' }), 201);
+assert.equal(state.pet.name, 'Clover'); assert.equal(state.home, null); assert.equal(state.coins, 0);
+no(await call('POST', '/pets/adopt', web(carter), { species: 'cat', name: 'Two' }), 409);
+no(await call('POST', '/pets/feed', web(carter), { food: 'carrot' }), 409, /barrel/i);
+
+// Claim a room and send it
+await pending();
+ok(await call('POST', '/pets/server/claim', bot, { uuid, world: 'world', x: 100, y: 65, z: -40 }));
+const id = (await me()).pet.id;
+ok(await call('POST', '/pets/server/room', bot, { pet: id, barrel, room: { palette: [{ n: 'oak_planks', c: '#aa8855', h: 1 }], cells: Array(567).fill(1) } }));
+no(await call('POST', '/pets/server/room', bot, { pet: id, barrel: [{ id: 'bad id', count: 1 }] }), 400);
+state = await me();
+assert.equal(state.room.cells.length, 567); assert.deepEqual(state.barrel, barrel); assert.equal(state.serverOnline, true);
+
+// Web feeding goes through the barrel, once
+ok(await call('POST', '/pets/feed', web(carter), { food: 'carrot' }), 202);
+no(await call('POST', '/pets/feed', web(carter), { food: 'carrot' }), 409, /Still working/);
+let [command] = await pending();
+assert.equal(command.type, 'feed'); assert.equal(command.args.food, 'carrot');
+const left = [{ id: 'carrot', count: 3 }, { id: 'diamond', count: 3 }];
+ok(await report(command.id, true, left));
+ok(await report(command.id, true, left)); // a repeated report
+state = await me();
+assert.equal(state.coins, RULES.dailyCoins, 'first care of the day pays once');
+assert.equal(state.pet.stats.hunger, 100); assert.equal(state.command.status, 'done');
+
+// Bathe, walk: no second daily reward
+later(12);
+assert.equal(ok(await call('POST', '/pets/care', web(carter), { action: 'bathe' })).coins, RULES.dailyCoins, 'next day');
+assert.equal(ok(await call('POST', '/pets/care', web(carter), { action: 'walk' })).coins, 0);
+no(await call('POST', '/pets/care', web(carter), { action: 'walk' }), 409, /rest/);
+no(await call('POST', '/pets/care', web(carter), { action: 'play' }), 409, /toy/);
+
+// Diamonds to coins, then shopping
+await pending();
+no(await call('POST', '/pets/trade', web(carter), { diamonds: 9 }), 409);
+ok(await call('POST', '/pets/trade', web(carter), { diamonds: 2 }), 202);
+[command] = await pending();
+ok(await report(command.id, true, [{ id: 'carrot', count: 3 }, { id: 'diamond', count: 1 }]));
+ok(await report(command.id, true));
+const rich = (await me()).coins;
+assert.equal(rich, RULES.dailyCoins * 2 + 2 * RULES.coinsPerDiamond);
+no(await call('POST', '/pets/buy', web(carter), { item: 'yacht' }), 400);
+ok(await call('POST', '/pets/buy', web(carter), { item: 'ball' }), 202);
+assert.equal((await me()).coins, rich - RULES.shop.ball.price, 'held while waiting');
+[command] = await pending();
+ok(await report(command.id, false, undefined, 'The barrel is full.'));
+assert.equal((await me()).coins, rich, 'refunded');
+await pending();
+ok(await call('POST', '/pets/buy', web(carter), { item: 'hat' }), 202);
+[command] = await pending();
+ok(await report(command.id, true, [{ id: 'shop:hat', count: 1 }, { id: 'shop:ball', count: 1 }]));
+ok(await call('POST', '/pets/wear', web(carter), { item: 'hat' }));
+assert.equal((await me()).pet.accessory, 'hat');
+no(await call('POST', '/pets/wear', web(carter), { item: 'bow' }), 409);
+ok(await call('POST', '/pets/care', web(carter), { action: 'play' }));
+
+// Server offline
+later(1);
+no(await call('POST', '/pets/buy', web(carter), { item: 'ball' }), 503, /offline/);
+
+// Neglect, the search, and coming home
+later(24 * 7 + 1);
+state = await me();
+assert.ok(state.away, 'ran away'); assert.equal(Math.abs(state.away.x % 25), 0);
+no(await call('POST', '/pets/care', web(carter), { action: 'bathe' }), 409, /ran away/);
+const searching = ok(await call('GET', '/pets/server/state', bot)).pets[0];
+const distance = Math.hypot(searching.away.x - 100, searching.away.z + 40);
+assert.ok(distance >= 99 && distance <= 301, 'lost ' + distance + ' blocks away');
+no(await call('POST', '/pets/server/claim', bot, { uuid, world: 'world', x: 0, y: 65, z: 0 }), 409);
+no(await call('POST', '/pets/server/return', bot, { uuid, food: 'dandelion' }), 409, /favorite/);
+ok(await call('POST', '/pets/server/return', bot, { uuid, food: 'carrot' }));
+state = await me();
+assert.equal(state.away, null); assert.ok(state.pet.stats.hunger >= 50); assert.equal(state.pet.name, 'Clover');
+
+// Growing up, and in-game care
+for (let day = 0; day < 6; day++) { later(24); ok(await call('POST', '/pets/server/care', bot, { uuid, action: 'bathe' })); }
+assert.equal((await me()).pet.adult, true);
+no(await call('POST', '/pets/server/care', bot, { uuid: stranger.mc_java_uuid, action: 'bathe' }), 403);
+
+// Unclaim
+ok(await call('POST', '/pets/server/unclaim', bot, { uuid }));
+assert.equal((await me()).home, null);
+console.log('API: all checks passed');
+await database.destroy();

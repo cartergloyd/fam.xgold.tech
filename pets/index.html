@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Family Pets</title>
+<meta name="description" content="Look after your pet on the family Minecraft server, from the browser.">
+<meta name="robots" content="noindex">
+<link rel="stylesheet" href="/tokens.css"><link rel="stylesheet" href="/ribbon.css?v=6"><link rel="stylesheet" href="/family-account.css?v=3"><link rel="stylesheet" href="/pets/page.css?v=1">
+<script src="/family-directory.js?v=3"></script><script src="/profile-match.js?v=1"></script><script src="/family-account.js?v=3"></script><script src="/ribbon.js?v=7" defer></script>
+<script src="/pets/draw.js?v=1" defer></script><script src="/pets/page.js?v=1" defer></script>
+</head><body>
+<family-ribbon></family-ribbon>
+<main>
+<header class="title"><h1 id="title">Family Pets</h1><p id="lead">A pet that lives in your Minecraft world.</p></header>
+<p id="message" role="status" aria-live="polite"></p>
+
+<section id="gate-card" class="card center" hidden>
+<h2 id="gate-title"></h2><p id="gate-text"></p>
+<button type="button" id="signin" class="button" hidden>Sign in</button>
+<a id="link-mc" class="button" href="/mc/" hidden>Add your account</a>
+</section>
+
+<form id="adopt" class="card" hidden>
+<h2>Adopt your pet.</h2>
+<fieldset><legend>Animal</legend><div id="species" class="choices"></div></fieldset>
+<label for="pet-name">Name</label>
+<input id="pet-name" name="name" required maxlength="16" autocomplete="off" pattern="[A-Za-z][A-Za-z '\-]*">
+<button class="button" type="submit">Adopt</button>
+</form>
+
+<div id="game" hidden>
+<section class="stage-wrap" aria-label="Your pet's room">
+<canvas id="stage" role="img"></canvas>
+<p id="stage-note" class="stage-note" hidden></p>
+<button type="button" id="turn" class="round" aria-label="Turn the room"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.6-5.9M18 2.5v4h-4" /></svg></button>
+</section>
+<p id="barrel-line" class="fine"></p>
+<dl id="stats" class="stats"></dl>
+
+<div class="tabs" role="tablist" aria-label="Activities">
+<button type="button" role="tab" id="tab-care" aria-controls="panel-care" aria-selected="true">Care</button>
+<button type="button" role="tab" id="tab-walk" aria-controls="panel-walk" aria-selected="false" tabindex="-1">Walk</button>
+<button type="button" role="tab" id="tab-shop" aria-controls="panel-shop" aria-selected="false" tabindex="-1">Shop</button>
+</div>
+
+<section id="panel-care" role="tabpanel" aria-labelledby="tab-care">
+<h2>Dinner is in the barrel.</h2>
+<div id="foods" class="shelf"></div>
+<p class="fine">Choose a food, or drag it onto the room.</p>
+<div class="pair"><button type="button" id="bathe" class="button">Bathe</button><button type="button" id="play" class="button secondary">Play</button></div>
+<button type="button" id="scrub" class="button" hidden>Scrub</button>
+</section>
+
+<section id="panel-walk" role="tabpanel" aria-labelledby="tab-walk" hidden>
+<h2>Out for a stroll.</h2>
+<p id="walk-text">A walk lifts their mood and takes some energy.</p>
+<button type="button" id="walk" class="button">Go for a walk</button>
+</section>
+
+<section id="panel-shop" role="tabpanel" aria-labelledby="tab-shop" hidden>
+<h2 id="coins">0 coins.</h2>
+<p id="earn"></p>
+<form id="trade" class="trade"><label for="diamonds">Diamonds to trade</label><input id="diamonds" type="number" inputmode="numeric" min="1" max="64" value="1" required><button class="button" type="submit">Trade</button></form>
+<p class="fine">Coins can’t be turned back into diamonds. Purchases arrive in your barrel.</p>
+<div id="shop" class="grid"></div>
+</section>
+</div>
+</main>
+</body></html>

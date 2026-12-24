@@ -1,0 +1,3 @@
+# The family API as seen from this machine, and the secret shared with it (written by install.py).
+api-url: "http://127.0.0.1:8056/family"
+secret: ""
