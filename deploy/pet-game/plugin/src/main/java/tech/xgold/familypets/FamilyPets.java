@@ -825,6 +825,8 @@ public final class FamilyPets extends JavaPlugin implements Listener {
             }
             case "deliver" -> {
                 ItemStack item = shopItem(text(args, "item"), text(args, "material"), text(args, "label"));
+                // Bought food is ordinary food, so it stacks with what you farm.
+                if (item != null && args.has("plain") && args.get("plain").getAsBoolean()) item = new ItemStack(item.getType());
                 if (item == null || !inventory.addItem(item).isEmpty()) problem = "The barrel is full.";
             }
             case "trade" -> {

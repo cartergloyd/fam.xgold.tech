@@ -211,5 +211,34 @@
     return x >= 0 && x < SIZE && z >= 0 && z < SIZE ? { x: Math.floor(x), z: Math.floor(z) } : null;
   }
 
-  window.petDraw = { render, walkable, depth, find, cellAt };
+  // What an item looks like in the inventory: a few boxes in a one-block space.
+  const ICONS = {
+    water: [[.2,0,.2,.6,.6,.6,'#9aa4ad'],[.26,.6,.26,.48,.06,.48,'#3f8fe0']],
+    brush: [[.15,.25,.35,.7,.18,.3,'#8a5a35'],[.2,.05,.38,.6,.2,.24,'#e8d9a8']],
+    carrot: [[.3,0,.3,.4,.6,.4,'#e8862a'],[.38,.6,.38,.24,.3,.24,'#4f9a3a']],
+    food: [[.2,0,.2,.6,.35,.6,'#b07b45'],[.32,.35,.32,.36,.2,.36,'#d9a66a']],
+    diamond: [[.3,.15,.3,.4,.4,.4,'#5fd8d0']],
+    ball: [[.25,.05,.25,.5,.5,.5,'#5ab552']],
+    rope: [[.1,.15,.4,.8,.14,.14,'#d8d2c0'],[.1,.15,.4,.14,.14,.45,'#d8d2c0']],
+    bed: [[.05,0,.2,.9,.3,.6,'#b02e26'],[.65,.3,.22,.28,.12,.56,'#f2f2f2']],
+    post: [[.38,0,.38,.24,.9,.24,'#aa8a55']],
+    lamp: [[.3,0,.3,.4,.45,.4,'#f4b942'],[.34,.45,.34,.32,.12,.32,'#4a4f57']],
+    collar: [[.15,.2,.15,.7,.14,.7,'#c0392b']],
+    bow: [[.1,.25,.35,.34,.3,.3,'#2f6fd0'],[.56,.25,.35,.34,.3,.3,'#2f6fd0']],
+    hat: [[.22,0,.22,.56,.2,.56,'#f2c531'],[.34,.2,.34,.32,.3,.32,'#f2c531'],[.43,.5,.43,.14,.2,.14,'#e0559a']],
+  };
+
+  function icon(name, size = 44) {
+    const canvas = document.createElement('canvas'), ratio = Math.min(2, window.devicePixelRatio || 1);
+    canvas.width = canvas.height = size * ratio;
+    canvas.style.width = canvas.style.height = size + 'px';
+    canvas.setAttribute('aria-hidden', 'true');
+    const ctx = canvas.getContext('2d'), scale = size / 2.3;
+    ctx.scale(ratio, ratio);
+    const boxes = [...(ICONS[name] || ICONS.food)].sort((a, b) => a[1] - b[1] || (a[0] + a[2]) - (b[0] + b[2]));
+    for (const box of boxes) paint(ctx, box, scale, size / 2, size * 0.42);
+    return canvas;
+  }
+
+  window.petDraw = { render, walkable, depth, find, cellAt, icon };
 })();

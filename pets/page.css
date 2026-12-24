@@ -29,8 +29,6 @@ label { font-size: var(--fs-small); color: var(--text-secondary); }
 /* The room is always shown on black, so blocks read the same in light and dark. */
 .stage-wrap { position: relative; background: var(--bg-dark); border-radius: var(--radius-card); overflow: hidden; }
 #stage { display: block; width: 100%; height: clamp(300px, 80vw, min(62vh, 600px)); }
-#stage.scrubbing { touch-action: none; cursor: grab; }
-#stage.drop { opacity: 0.7; }
 .stage-note { position: absolute; left: var(--space-5); right: var(--space-7); bottom: var(--space-4); margin: 0; color: var(--text-on-dark); font-size: var(--fs-small); pointer-events: none; }
 .round { position: absolute; top: var(--space-3); right: var(--space-3); width: var(--tap-target); height: var(--tap-target); border: 0; border-radius: 50%; background: var(--glass-bg); -webkit-backdrop-filter: var(--glass-filter); backdrop-filter: var(--glass-filter); color: var(--text-on-dark); cursor: pointer; display: grid; place-items: center; }
 .round svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
@@ -47,22 +45,27 @@ meter, .meter { display: block; width: 100%; height: 8px; border-radius: var(--r
 .tabs button[aria-selected="true"] { background: var(--bg-elevated); font-weight: var(--weight-semibold); }
 [role="tabpanel"] { text-align: center; }
 
-.shelf, .grid { display: grid; gap: var(--space-4); grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); text-align: left; }
+.grid { display: grid; gap: var(--space-4); grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); text-align: left; }
 .item { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-1); min-height: 112px; padding: var(--space-5); font: inherit; color: var(--text); text-align: left; border: 0; border-radius: var(--radius-card); background: var(--bg-alt); cursor: pointer; }
 .item small { font-size: var(--fs-fine); color: var(--text-secondary); }
 .item small.eyebrow { color: var(--label-accent); font-weight: var(--weight-semibold); text-transform: uppercase; }
 .item strong { font-size: var(--fs-body); }
 .item:disabled { opacity: 0.5; cursor: default; }
-.shelf p { grid-column: 1 / -1; text-align: center; color: var(--text-secondary); margin: 0; }
 
 .doing { display: flex; flex-direction: column; align-items: center; gap: var(--space-2); margin-top: var(--space-3); }
 .doing p { margin: 0; }
 .memories { list-style: none; margin: var(--space-5) 0 0; padding: 0; text-align: center; font-size: var(--fs-fine); color: var(--text-secondary); }
 .pair { display: flex; justify-content: center; gap: var(--space-3); margin-top: var(--space-5); }
-#scrub { margin-top: var(--space-5); }
 .trade { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: var(--space-3); margin: var(--space-5) 0 0; }
 .trade input { width: 96px; }
-.trade select { font: inherit; min-height: var(--tap-target); }
+.inventory { text-align: center; margin-top: var(--space-5); }
+.slots { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--space-3); }
+.slot { display: flex; flex-direction: column; align-items: center; gap: var(--space-1); width: 92px; padding: var(--space-3) var(--space-1); font: inherit; font-size: var(--fs-fine); color: var(--text); border: 0; border-radius: var(--radius-card); background: var(--bg-alt); cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
+.slot small { color: var(--text-secondary); }
+.slot[aria-pressed="true"] { outline: 2px solid var(--accent); outline-offset: 2px; }
+.slot:disabled { opacity: 0.5; cursor: default; }
+.ghost { position: fixed; z-index: 1000; pointer-events: none; transform: translate(-50%, -50%); }
+.cell[hidden] { display: none; }
 .item .meter { align-self: stretch; background: var(--bg-elevated); }
 #shop { margin-top: var(--space-6); }
 

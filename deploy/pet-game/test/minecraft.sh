@@ -177,5 +177,8 @@ until_log "a placed bed has both halves" 'execute if block 2 -59 -2 minecraft:re
 cmd summon minecraft:zombie 6 -60 0 '{NoAI:1b,CustomName:"Boo",PersistenceRequired:1b}'
 until_sql "a monster close by frightens it" "SELECT behavior->>'id' IN ('shelter','reassure') FROM family_pets" "t"
 cmd kill @e[type=minecraft:zombie]
+queue deliver '{"item":"food:carrot","material":"carrot","label":"Carrot","price":9,"plain":true}'
+until_sql "bought food is ordinary food" "SELECT status FROM family_pet_commands WHERE args->>'item'='food:carrot'" "done"
+until_log "...with no name or tag on it" 'execute if items block 0 -61 0 container.* minecraft:carrot[!custom_name,!custom_data]' 'Test passed'
 echo "failures: $fails"
 exit $((fails > 0))

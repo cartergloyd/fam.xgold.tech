@@ -94,6 +94,17 @@ function cleanRoom(room) {
 }
 const has = (barrel, id) => barrel.some(i => i.id === id && i.count > 0);
 
+// What one pet's owner can buy: the common shelf, plus the plain foods that animal eats.
+// Golden foods are left out, so coins never turn into something valuable.
+export function shopFor(species) {
+  const { foods, favorite } = RULES.species[species], food = {};
+  for (const id of foods.filter(f => !f.startsWith('golden_'))) {
+    const label = id.replaceAll('_', ' ').replace(/^./, c => c.toUpperCase());
+    food['food:' + id] = { label, kind: 'food', price: RULES.foodPrice[id === favorite ? 'favorite' : 'regular'], material: id, plain: true };
+  }
+  return { ...food, ...RULES.shop };
+}
+
 export default function petsHub(router, { database }, options) {
   const { sessionUser } = options;
   const secret = options.secret || process.env.SECRET;
@@ -354,7 +365,7 @@ export default function petsHub(router, { database }, options) {
     const command = await database('family_pet_commands').where({ pet_id: pet.id }).orderBy('date_created', 'desc').select('id', 'type', 'status', 'message').first();
     const round = v => Math.round(v / 25) * 25;
     return {
-      status: 'ok', ...base, pet: view(pet), coins: await balance(database, pet),
+      status: 'ok', ...base, rules: { ...base.rules, shop: shopFor(pet.species) }, pet: view(pet), coins: await balance(database, pet),
       ...space(pet),
       // A rough area only: finding the pet is the game.
       away: pet.away_since ? { world: pet.world, x: round(pet.away_x), z: round(pet.away_z) } : null,
@@ -408,6 +419,8 @@ export default function petsHub(router, { database }, options) {
     const action = req.body?.action;
     if (!['bathe', 'walk', 'play', 'pet', 'water'].includes(action)) failure(400, 'Unknown action.');
     const done = await mine(user, async (trx, pet) => {
+      const barrel = json(pet.barrel) || [];
+      if (action === 'bathe' && !pet.away_since && !has(barrel, 'shop:brush') && !has(barrel, 'brush')) failure(409, `Put a brush in ${pet.name}'s barrel first.`);
       if (action === 'play' && !(json(pet.barrel) || []).some(i => RULES.shop[i.id.slice(5)]?.kind === 'toy')) failure(409, `Put a toy in ${pet.name}'s barrel first.`);
       return applyCare(trx, pet, action, undefined, requestId(req));
     });
@@ -441,11 +454,12 @@ export default function petsHub(router, { database }, options) {
   }));
 
   router.post('/pets/buy', web(async (req, res, user) => {
-    const id = req.body?.item, item = own(RULES.shop, id);
-    if (!item) failure(400, 'That is not in the shop.');
+    const id = req.body?.item;
     await mine(user, async (trx, pet) => {
+      const item = own(shopFor(pet.species), id);
+      if (!item) failure(400, 'That is not in the shop.');
       if (await balance(trx, pet) < item.price) failure(409, 'Not enough coins.');
-      const row = await queue(trx, pet, 'deliver', { item: id, material: item.material, label: item.label, price: item.price });
+      const row = await queue(trx, pet, 'deliver', { item: id, material: item.material, label: item.label, price: item.price, plain: !!item.plain });
       await ledger(trx, pet, -item.price, `bought ${id}`, `buy:${row.id}`);
     });
     res.status(202).json({ state: await state(user) });

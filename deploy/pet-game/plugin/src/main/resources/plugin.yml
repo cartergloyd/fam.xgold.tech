@@ -1,5 +1,5 @@
 name: FamilyPets
-version: '1.3.0'
+version: '1.4.0'
 main: tech.xgold.familypets.FamilyPets
 api-version: '1.21'
 description: Pets shared with fam.xgold.tech/pets.

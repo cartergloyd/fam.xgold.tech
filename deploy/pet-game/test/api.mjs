@@ -16,7 +16,7 @@ const no = (r, status, pattern) => { assert.equal(r.status, status, JSON.stringi
 const uuid = carter.mc_java_uuid;
 const pending = async () => ok(await call('GET', '/pets/server/state', bot)).commands;
 const report = (id, good, barrel, message) => call('POST', '/pets/server/result', bot, { id, ok: good, barrel, message });
-const barrel = [{ id: 'carrot', count: 4 }, { id: 'diamond', count: 3 }];
+const barrel = [{ id: 'carrot', count: 4 }, { id: 'diamond', count: 3 }, { id: 'shop:brush', count: 1 }];
 
 // Who gets in
 no(await call('GET', '/pets/me', {}), 401);
@@ -53,7 +53,7 @@ ok(await call('POST', '/pets/feed', web(carter), { food: 'carrot' }), 202);
 no(await call('POST', '/pets/feed', web(carter), { food: 'carrot' }), 409, /Still working/);
 let [command] = await pending();
 assert.equal(command.type, 'feed'); assert.equal(command.args.food, 'carrot');
-const left = [{ id: 'carrot', count: 3 }, { id: 'diamond', count: 3 }];
+const left = [{ id: 'carrot', count: 3 }, { id: 'diamond', count: 3 }, { id: 'shop:brush', count: 1 }];
 ok(await report(command.id, true, left));
 ok(await report(command.id, true, left)); // a repeated report
 state = await me();
@@ -178,6 +178,21 @@ ok(await report(command.id, true, []));
 await database('family_pets').where({ id }).update({ stats_at: new Date(now - 500 * 3600000) });
 assert.equal((await me()).pet.stats.thirst, RULES.statFloor);
 await database('family_pets').where({ id }).update({ stats_at: new Date(now), last_care_at: new Date(now) });
+
+// The shop sells this animal's plain food, and the website bathes only with a brush
+state = await me();
+assert.equal(state.rules.shop['food:carrot'].price, RULES.foodPrice.favorite);
+assert.equal(state.rules.shop['food:golden_carrot'], undefined);
+await database('family_pets').where({ id }).update({ barrel: JSON.stringify([]), hygiene: 30, stats_at: new Date(now) });
+no(await call('POST', '/pets/care', web(carter), { action: 'bathe' }), 409, /brush/);
+await database('family_pet_ledger').insert({ pet_id: id, delta: 100, reason: 'test', key: 'test:food' });
+await pending();
+no(await call('POST', '/pets/buy', web(carter), { item: 'food:salmon' }), 400);
+ok(await call('POST', '/pets/buy', web(carter), { item: 'food:carrot' }), 202);
+[command] = await pending();
+assert.equal(command.args.material, 'carrot'); assert.equal(command.args.plain, true);
+ok(await report(command.id, true, [{ id: 'carrot', count: 1 }, { id: 'brush', count: 1 }]));
+ok(await call('POST', '/pets/care', web(carter), { action: 'bathe' }));
 
 // Unclaim
 ok(await call('POST', '/pets/server/unclaim', bot, { uuid }));

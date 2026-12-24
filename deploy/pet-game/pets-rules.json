@@ -149,7 +149,9 @@
       ]
     }
   },
+  "foodPrice": { "regular": 5, "favorite": 9 },
   "shop": {
+    "brush": { "label": "Pet brush", "kind": "tool", "price": 10, "material": "brush" },
     "treat": {
       "label": "Pet treat",
       "kind": "food",

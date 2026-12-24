@@ -4,16 +4,16 @@ import {createServer} from 'node:http';
 import {readFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {chromium} from 'playwright';
-import {RULES} from '../deploy/pet-game/pets.js';
+import {RULES,shopFor} from '../deploy/pet-game/pets.js';
 // /pets against a mocked API. Set PETS_SHOTS to a folder to keep screenshots.
 const root=new URL('../',import.meta.url).pathname;
 async function server(){const s=createServer(async(req,res)=>{try{let p=new URL(req.url,'http://local').pathname;if(p.endsWith('/'))p+='index.html';const f=resolve(root,'.'+p);if(!f.startsWith(root))throw Error();const b=await readFile(f);res.setHeader('Content-Type',f.endsWith('.js')?'text/javascript':f.endsWith('.css')?'text/css':f.endsWith('.png')?'image/png':'text/html');res.end(b);}catch{res.writeHead(404);res.end();}});await new Promise(r=>s.listen(0,'127.0.0.1',r));return s;}
 // A room like one a player would build: plank floor, two brick walls, a window, a bed and a flower.
 const PALETTE=[{n:'oak_planks',c:'#aa8a55',h:1},{n:'bricks',c:'#9b5a4a',h:1},{n:'glass',c:'#cfe8ff',h:1},{n:'barrel',c:'#8a6a3c',h:1},{n:'red_carpet',c:'#b02e26',h:0.0625},{n:'poppy',c:'#d9362b',h:0.5,s:1},{n:'oak_fence',c:'#aa8a55',h:1,s:1}];
 function room(){const cells=[];for(let y=0;y<6;y++)for(let z=0;z<9;z++)for(let x=0;x<9;x++){let c=0;if(y===0)c=1;else if((x===0||z===0)&&y<=3)c=y===2&&(x===4||z===4)?3:2;else if(y===1){if(x===4&&z===4)c=4;else if(x>=5&&x<=6&&z===2)c=5;else if(x===2&&z===6)c=6;else if(x===7&&z===6)c=7;}cells.push(c);}return {palette:PALETTE,cells};}
-const rules={species:RULES.species,shop:RULES.shop,coinsPerDiamond:100,dailyCoins:10,adultAfterCareDays:7};
+const rules={species:RULES.species,shop:shopFor('rabbit'),coinsPerDiamond:100,dailyCoins:10,adultAfterCareDays:7};
 const happy=()=>({status:'ok',serverOnline:true,rules,coins:240,home:{world:'world',x:0,y:64,z:0},away:null,room:room(),command:null,
- barrel:[{id:'carrot',count:12},{id:'diamond',count:3},{id:'shop:ball',count:1},{id:'shop:collar',count:1}],
+ barrel:[{id:'carrot',count:12},{id:'diamond',count:3},{id:'shop:ball',count:1},{id:'shop:collar',count:1},{id:'shop:brush',count:1}],
  pet:{id:'p1',name:'Clover',species:'rabbit',personality:'curious',accessory:'collar',adult:true,careDays:9,stats:{hunger:62,hygiene:24,happiness:80,energy:90}}});
 async function launch(){const s=await server(),browser=await chromium.launch();return {browser,origin:`http://127.0.0.1:${s.address().port}`,done:async()=>{await browser.close();s.close();}};}
 async function open(browser,origin,me,{signed=true,width=1440,scheme='light',calls=[],species}={}){
@@ -71,23 +71,49 @@ test('every animal and its variants draw',async()=>{
   assert.deepEqual(errors,[]);
  }finally{await done();}
 });
-test('feed, bathe, shop, trade and tabs',async()=>{
+// Drags an inventory item to a point inside the room.
+async function dragTo(page,item,where,{wiggle=0}={}){
+ await page.locator('#stage').evaluate(e=>e.scrollIntoView({block:'start'}));await page.waitForTimeout(150);
+ const from=await page.locator(`#items [data-item="${item}"]`).boundingBox(),box=await page.locator('#stage').boundingBox();
+ const at=await page.evaluate(w=>{const v=document.getElementById('stage').view;
+  if(w==='pet')return window.lastPet;return {x:v.ox+w[0]*v.scale,y:v.oy+w[1]*v.scale};},where);
+ await page.mouse.move(from.x+from.width/2,from.y+from.height/2);await page.mouse.down();
+ await page.mouse.move(box.x+at.x,box.y+at.y,{steps:6});
+ for(let i=0;i<wiggle;i++)await page.mouse.move(box.x+at.x+(i%2?40:-40),box.y+at.y,{steps:4});
+ await page.mouse.up();await page.waitForTimeout(150);
+}
+// Remembers where the pet was last drawn, so a test can drop things on it.
+const spy=page=>page.evaluate(()=>{const render=window.petDraw.render;window.petDraw.render=(c,s)=>{const at=render(c,s);if(c.id==='stage')window.lastPet=at;return at;};});
+test('drag food, water, a brush and furniture from the inventory; buy and trade',async()=>{
  const {browser,origin,done}=await launch();
  try{
-  const {page,calls,errors}=await open(browser,origin,happy);
-  await page.locator('#title',{hasText:'Clover.'}).waitFor();
-  await page.locator('#foods .item',{hasText:'Carrot'}).click();
-  await page.click('#bathe');for(let i=0;i<4;i++)await page.click('#scrub');await shot(page,'bath');await page.click('#scrub');
-  await page.locator('#message',{hasText:'squeaky clean'}).waitFor();
-  await page.click('#tab-shop');await page.locator('#coins',{hasText:'240'}).waitFor();
-  assert.equal(await page.locator('#shop .item',{hasText:'Pet bed'}).isDisabled(),false);
-  await page.locator('#shop .item',{hasText:'Red collar'}).click();
-  await page.fill('#diamonds','2');await page.click('#trade button');
-  await page.waitForTimeout(200);
-  assert.deepEqual(calls.map(c=>c[0]),['/pets/feed','/pets/care','/pets/wear','/pets/trade']);
-  assert.deepEqual(calls[3][1],{diamonds:2});assert.deepEqual(calls[2][1],{item:null});
-  await page.locator('#tab-shop').press('ArrowLeft');assert.equal(await page.locator('#panel-walk').isVisible(),true);
-  await page.click('#walk');await page.locator('#walk-text',{hasText:'Strolling with Clover'}).waitFor();await shot(page,'walk');
+  const {page,calls,errors}=await open(browser,origin,()=>{const s=happy();s.pet={...s.pet,friendship:10,trust:30,tricks:[],toDiscover:9,favorites:{},relations:[],collection:[],milestones:[]};s.barrel.push({id:'shop:lamp',count:1});return s;});
+  await page.locator('#title',{hasText:'Clover.'}).waitFor();await spy(page);await page.waitForTimeout(200);
+  await dragTo(page,'carrot','pet');
+  await dragTo(page,'water','pet');
+  await dragTo(page,'shop:ball','pet');
+  await dragTo(page,'shop:lamp',[0,3.5]);
+  await dragTo(page,'water',[-6,0]); // dropped nowhere near: nothing happens
+  await dragTo(page,'shop:brush','pet',{wiggle:14});await shot(page,'brushed');
+  const sent=()=>calls.map(c=>[c[0],c[1].food||c[1].action||c[1].item]);
+  assert.deepEqual(sent(),[['/pets/feed','carrot'],['/pets/care','water'],['/pets/care','play'],['/pets/place','lamp'],['/pets/care','bathe']]);
+  assert.deepEqual([calls[3][1].x,calls[3][1].z],[4,4]);
+  await page.locator('#shop .item',{hasText:'Carrot'}).click();await page.waitForTimeout(100);
+  await page.fill('#diamonds','2');await page.click('#trade button');await page.waitForTimeout(200);
+  assert.deepEqual(sent().slice(5),[['/pets/buy','food:carrot'],['/pets/trade',undefined]]);
+  await page.locator('#tab-shop').press('ArrowRight');
+  assert.deepEqual(errors,[]);
+ }finally{await done();}
+});
+test('without dragging: tap an item, then use it',async()=>{
+ const {browser,origin,done}=await launch();
+ try{
+  const {page,calls,errors}=await open(browser,origin,happy);await page.locator('#items .slot').first().waitFor();
+  await page.locator('#items [data-item="carrot"]').press('Enter');await page.locator('#use button',{hasText:'Feed'}).click();await page.waitForTimeout(100);
+  await page.click('#items [data-item="shop:collar"]');await page.locator('#use button',{hasText:'Put on or take off'}).click();await page.waitForTimeout(100);
+  await page.click('#items [data-item="shop:brush"]');for(let i=0;i<4;i++){await page.locator('#use button',{hasText:'Scrub'}).click();await page.waitForTimeout(30);}await page.waitForTimeout(150);
+  assert.deepEqual(calls.map(c=>c[0]),['/pets/feed','/pets/wear','/pets/care']);
+  await page.click('#tab-walk');await page.click('#walk');await page.locator('#walk-text',{hasText:'Strolling with Clover'}).waitFor();await shot(page,'walk');
   assert.deepEqual(errors,[]);
  }finally{await done();}
 });
@@ -109,7 +135,7 @@ test('the room draws, fits every width in light and dark, and a runaway leaves i
    const before=await painted();await page.locator('#ceiling').fill('1');await page.waitForTimeout(300);assert.notEqual(await painted(),before,'lowering the ceiling redraws');await shot(page,'ceiling');assert.deepEqual(errors,[]);
   }
   const {page}=await open(browser,origin,()=>({...happy(),away:{world:'world',x:125,z:-200}}));
-  await page.locator('#stage-note',{hasText:'ran away'}).waitFor();assert.equal(await page.locator('#bathe').isDisabled(),true);
+  await page.locator('#stage-note',{hasText:'ran away'}).waitFor();assert.equal(await page.locator('#items [data-item="shop:brush"]').isDisabled(),true);
  }finally{await done();}
 });
 const full=(doing)=>{const s=happy();s.pet={...s.pet,stats:{...s.pet.stats,thirst:80,exercise:40,social:55},nature:{primary:'shy',secondary:'curious'},feeling:'content',friendship:41,trust:33,usualFood:'carrot',
@@ -135,7 +161,7 @@ test('every kind of behavior acts out',async()=>{
   }
  }finally{await done();}
 });
-test('personality, needs, tricks, room and memories',async()=>{
+test('personality, needs, tricks and memories fit a phone and a desktop',async()=>{
  const {browser,origin,done}=await launch();
  try{
   for(const width of [375,1440]){
@@ -143,18 +169,12 @@ test('personality, needs, tricks, room and memories',async()=>{
    await page.locator('#stats .meter').first().waitFor();
    assert.match(await page.locator('#lead').textContent(),/shy rabbit, with a curious streak\. Feeling content\./);
    assert.equal(await page.locator('#stats > div').count(),9);
-   await page.click('#pet');await page.waitForTimeout(100);await page.click('#water');await page.waitForTimeout(100);
+   await page.click('#pet');await page.waitForTimeout(100);
    await page.click('#tab-tricks');await page.locator('#tricks .item',{hasText:'Spin'}).click();await page.waitForTimeout(100);await shot(page,'tricks-'+width);
-   await page.click('#tab-room');await page.locator('#stage').scrollIntoViewIfNeeded();await page.waitForTimeout(150);
-   const box=await page.locator('#stage').boundingBox();
-   const at=await page.evaluate(()=>{const v=document.getElementById('stage').view;return {x:v.ox,y:v.oy+v.scale*3.5};});
-   await page.mouse.click(box.x+at.x,box.y+at.y);
-   assert.equal(await page.locator('#across').inputValue(),'5');assert.equal(await page.locator('#back').inputValue(),'5');
-   await page.locator('#across').fill('2');await page.click('#place button');await page.waitForTimeout(100);await shot(page,'room-'+width);
-   await page.click('#tab-memories');assert.match(await page.locator('#memories').textContent(),/Not keen on dandelion.*Biscuit.*an acorn/s);await shot(page,'memories-'+width);
-   const sent=calls.map(c=>[c[0],c[1].action||c[1].trick||c[1].item]);
-   assert.deepEqual(sent,[['/pets/care','pet'],['/pets/care','water'],['/pets/train','spin'],['/pets/place','lamp']]);
-   assert.ok(calls[0][1].requestId);assert.deepEqual([calls[3][1].x,calls[3][1].z],[1,4]);
+   await page.click('#tab-shop');await shot(page,'shop-'+width);
+   await page.click('#tab-memories');assert.match(await page.locator('#memories').textContent(),/Not keen on dandelion.*Biscuit.*an acorn/s);
+   assert.deepEqual(calls.map(c=>[c[0],c[1].action||c[1].trick]),[['/pets/care','pet'],['/pets/train','spin']]);
+   assert.ok(calls[0][1].requestId);
    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'no sideways scroll at '+width);
    for(const b of await page.locator('main button:visible').all())assert.ok((await b.boundingBox()).height>=43.5,'tap target');
    assert.deepEqual(v.errors,[]);await v.context.close();

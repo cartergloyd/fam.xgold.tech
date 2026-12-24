@@ -4,9 +4,9 @@
 <title>Family Pets</title>
 <meta name="description" content="Look after your pet on the family Minecraft server, from the browser.">
 <meta name="robots" content="noindex">
-<link rel="stylesheet" href="/tokens.css"><link rel="stylesheet" href="/ribbon.css?v=6"><link rel="stylesheet" href="/family-account.css?v=3"><link rel="stylesheet" href="/pets/page.css?v=5">
+<link rel="stylesheet" href="/tokens.css"><link rel="stylesheet" href="/ribbon.css?v=6"><link rel="stylesheet" href="/family-account.css?v=3"><link rel="stylesheet" href="/pets/page.css?v=6">
 <script src="/family-directory.js?v=3"></script><script src="/profile-match.js?v=1"></script><script src="/family-account.js?v=3"></script><script src="/ribbon.js?v=7" defer></script>
-<script src="/pets/draw.js?v=5" defer></script><script src="/pets/page.js?v=5" defer></script>
+<script src="/pets/draw.js?v=6" defer></script><script src="/pets/page.js?v=6" defer></script>
 </head><body>
 <family-ribbon></family-ribbon>
 <main>
@@ -37,45 +37,32 @@
 <p id="stage-note" class="stage-note" hidden></p>
 <button type="button" id="turn" class="round" aria-label="Turn the room"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.6-5.9M18 2.5v4h-4" /></svg></button>
 </section>
-<div class="doing"><p id="doing"></p><div class="pair" id="quick" hidden><button type="button" id="pet" class="button secondary">Pet</button><button type="button" id="water" class="button secondary">Give water</button></div></div>
+<div class="doing"><p id="doing"></p><button type="button" id="pet" class="button secondary" hidden>Pet</button></div>
 <label class="ceiling">Ceiling <input id="ceiling" type="range" min="1" max="5" step="1" value="5"></label>
 <p id="barrel-line" class="fine"></p>
 <div id="care">
+<section class="inventory" aria-label="Inventory">
+<div id="items" class="slots"></div>
+<p id="hint" class="fine">Drag something onto your pet or the floor. Or tap it first.</p>
+<form id="use" class="trade" hidden>
+<label class="cell">Across <input id="across" type="number" inputmode="numeric" min="1" max="9" value="5"></label>
+<label class="cell">Back <input id="back" type="number" inputmode="numeric" min="1" max="9" value="5"></label>
+<button type="submit" class="button">Use</button>
+</form>
+</section>
 <dl id="stats" class="stats"></dl>
 
 <div class="tabs" role="tablist" aria-label="Activities">
-<button type="button" role="tab" id="tab-care" aria-controls="panel-care" aria-selected="true">Care</button>
+<button type="button" role="tab" id="tab-shop" aria-controls="panel-shop" aria-selected="true">Shop</button>
 <button type="button" role="tab" id="tab-tricks" aria-controls="panel-tricks" aria-selected="false" tabindex="-1">Tricks</button>
 <button type="button" role="tab" id="tab-walk" aria-controls="panel-walk" aria-selected="false" tabindex="-1">Walk</button>
-<button type="button" role="tab" id="tab-room" aria-controls="panel-room" aria-selected="false" tabindex="-1">Room</button>
-<button type="button" role="tab" id="tab-shop" aria-controls="panel-shop" aria-selected="false" tabindex="-1">Shop</button>
 <button type="button" role="tab" id="tab-memories" aria-controls="panel-memories" aria-selected="false" tabindex="-1">Memories</button>
 </div>
-
-<section id="panel-care" role="tabpanel" aria-labelledby="tab-care">
-<h2>Dinner is in the barrel.</h2>
-<div id="foods" class="shelf"></div>
-<p class="fine">Choose a food, or drag it onto the room.</p>
-<div class="pair"><button type="button" id="bathe" class="button">Bathe</button><button type="button" id="play" class="button secondary">Play</button></div>
-<button type="button" id="scrub" class="button" hidden>Scrub</button>
-</section>
 
 <section id="panel-tricks" role="tabpanel" aria-labelledby="tab-tricks" hidden>
 <h2>Show and tell.</h2>
 <p id="tricks-text"></p>
 <div id="tricks" class="grid"></div>
-</section>
-
-<section id="panel-room" role="tabpanel" aria-labelledby="tab-room" hidden>
-<h2>Arrange the room.</h2>
-<p>Tap the floor, then place a piece from the barrel.</p>
-<form id="place" class="trade">
-<label>Piece <select id="piece" required></select></label>
-<label>Across <input id="across" type="number" inputmode="numeric" min="1" max="9" value="5" required></label>
-<label>Back <input id="back" type="number" inputmode="numeric" min="1" max="9" value="5" required></label>
-<button class="button" type="submit">Place</button>
-</form>
-<p id="habitat" class="fine"></p>
 </section>
 
 <section id="panel-memories" role="tabpanel" aria-labelledby="tab-memories" hidden>
@@ -89,11 +76,12 @@
 <button type="button" id="walk" class="button">Go for a walk</button>
 </section>
 
-<section id="panel-shop" role="tabpanel" aria-labelledby="tab-shop" hidden>
+<section id="panel-shop" role="tabpanel" aria-labelledby="tab-shop">
 <h2 id="coins">0 coins.</h2>
 <p id="earn"></p>
 <form id="trade" class="trade"><label for="diamonds">Diamonds to trade</label><input id="diamonds" type="number" inputmode="numeric" min="1" max="64" value="1" required><button class="button" type="submit">Trade</button></form>
 <p class="fine">Coins can’t be turned back into diamonds. Purchases arrive in your barrel.</p>
+<p id="habitat" class="fine"></p>
 <div id="shop" class="grid"></div>
 </section>
 </div>

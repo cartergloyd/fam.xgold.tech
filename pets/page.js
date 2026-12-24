@@ -9,6 +9,7 @@
   let state = null, busy = false, seenCommand = null, timer = 0, built = '';
   // What is on the canvas: where the pet is, and any activity (bath or walk) taking over.
   let acting = 0; // which behavior the pet on screen has started
+  let picked = null, drag = null, dragged = false, suds = 0, aim = null; // the inventory
   let ceiling = Number(localStorage.getItem('pets-ceiling')) || 5, turns = 0, spot = null, target = null, pause = 0, facing = 0, spots = [], mode = null, progress = 0, hearts = 0, center = null;
 
   // ---- Talking to the server ------------------------------------------------------------------
@@ -96,16 +97,17 @@
       ? `Your ${pet.nature.primary} ${kind}, with a ${pet.nature.secondary} streak. ${feeling}`
       : `Your ${pet.personality} ${kind}. ${mood(pet)}`;
     $('doing').textContent = pet.doing ? `${pet.name} ${pet.doing.line}.` : '';
-    $('quick').hidden = pet.friendship === undefined;
+    $('pet').hidden = pet.friendship === undefined;
     // Tabs that need what only a newer server sends.
-    for (const name of ['tricks', 'room', 'memories']) $('tab-' + name).hidden = !pet.tricks;
-    if (pet.tricks) { tricks(pet); memories(pet); room(next); }
+    for (const name of ['tricks', 'memories']) $('tab-' + name).hidden = !pet.tricks;
+    if (pet.tricks) { tricks(pet); memories(pet); }
+    $('habitat').textContent = pet.habitat ? `${next.rules.species[pet.species].label}s like ${pet.habitat}.` : '';
     $('stage').setAttribute('aria-label', `${pet.name} the ${pet.species} in ${next.room ? 'the room you built' : 'a patch of grass'}. ${mood(pet)}`);
     stats(pet);
     notes(next);
     // Rebuild the lists only when what they show changes, so focus stays put between refreshes.
     const key = JSON.stringify([next.barrel, next.coins, next.command?.status, pet.accessory, next.serverOnline, next.away, !!next.home]);
-    if (key !== built) { built = key; foods(next); shop(next); }
+    if (key !== built) { built = key; inventory(next); shop(next); }
     spots = window.petDraw.walkable(next.room);
     if (!spot || !spots.some(s => s.x + 0.5 === spot.x && s.z + 0.5 === spot.z) && !target) place();
     const command = next.command;
@@ -113,9 +115,7 @@
       if (!first && command.message) { say(command.message, command.status === 'failed'); if (command.type === 'feed' && command.status === 'done') hearts = 40; }
       seenCommand = command.id;
     }
-    const away = !!next.away;
-    for (const id of ['bathe', 'walk', 'pet', 'water']) $(id).disabled = away || !!mode;
-    $('play').disabled = away || !!mode || !next.barrel.some(i => next.rules.shop[i.id.slice(5)]?.kind === 'toy');
+    for (const id of ['walk', 'pet']) $(id).disabled = !!next.away || !!mode;
   }
 
   function mood(pet) {
@@ -190,18 +190,6 @@
     $('memories').replaceChildren(...lines.map(line => node('li', line)));
   }
 
-  function room(next) {
-    const { pet, barrel, rules } = next, pieces = barrel.filter(i => rules.shop[i.id.slice(5)]?.kind === 'furniture');
-    const key = JSON.stringify(pieces);
-    if ($('piece').dataset.key !== key) {
-      $('piece').dataset.key = key;
-      $('piece').replaceChildren(...pieces.map(i => Object.assign(node('option', `${words(i.id)} × ${i.count}`), { value: i.id.slice(5) })));
-      if (!pieces.length) $('piece').append(Object.assign(node('option', 'Buy one in the Shop'), { value: '' }));
-    }
-    $('place').querySelector('button').disabled = !pieces.length || !next.serverOnline || !next.home || next.command?.status === 'pending';
-    $('habitat').textContent = pet.habitat ? `${next.rules.species[pet.species].label}s like ${pet.habitat}.` : '';
-  }
-
   function notes(next) {
     const note = $('stage-note'), { pet } = next;
     let text = '';
@@ -210,29 +198,132 @@
     else if (!next.room) text = 'Visit your space in Minecraft once so it can appear here.';
     note.textContent = text;
     note.hidden = !text;
-    $('barrel-line').textContent = !next.home ? '' : !next.serverOnline ? 'The Minecraft server is offline. Walks and baths still work.'
-      : `Barrel: ${next.barrel.map(i => `${words(i.id)} × ${i.count}`).join(', ') || 'empty'}.`;
+    $('barrel-line').textContent = !next.home || next.serverOnline ? '' : 'The Minecraft server is offline, so the barrel is out of reach. Water, play and walks still work.';
   }
 
-  function foods(next) {
-    const shelf = $('foods'), species = next.rules.species[next.pet.species];
-    const waiting = next.command?.status === 'pending';
-    const stocked = next.barrel.filter(i => i.id === 'shop:treat' || species.foods.includes(i.id));
-    shelf.replaceChildren(...stocked.map(item => {
-      const card = node('button', undefined, 'item');
-      card.type = 'button';
-      card.draggable = true;
-      card.disabled = waiting || !!next.away || !next.serverOnline;
-      if (item.id === species.favorite) card.append(node('small', 'Favorite', 'eyebrow'));
-      card.append(node('strong', words(item.id)), node('small', `${item.count} in the barrel`));
-      card.addEventListener('click', () => feed(item.id));
-      card.addEventListener('dragstart', e => e.dataTransfer.setData('text/plain', item.id));
-      return card;
+  // ---- The inventory: what is in the barrel, plus the tap ------------------------------------
+  function kindOf(id) {
+    if (id === 'water') return 'water';
+    if (id === 'brush' || id === 'shop:brush') return 'brush';
+    if (id === 'shop:treat' || state.rules.species[state.pet.species].foods.includes(id)) return 'food';
+    return id.startsWith('shop:') ? state.rules.shop[id.slice(5)]?.kind || 'other' : 'other';
+  }
+  const look = id => id.startsWith('shop:') && id !== 'shop:treat' ? id.slice(5) : id.includes('carrot') ? 'carrot' : id;
+
+  function owned(next) {
+    const items = next.barrel.map(i => ({ ...i }));
+    if (next.pet.friendship !== undefined) items.unshift({ id: 'water', count: null });
+    if (!next.rules.shop.brush) items.unshift({ id: 'brush', count: null }); // an older server needs no brush
+    return items;
+  }
+
+  function blocked(item) {
+    const kind = kindOf(item.id);
+    if (state.away || mode || kind === 'other') return true;
+    // Food and furniture come out of the barrel, so Minecraft has to be up.
+    if (kind === 'food' || kind === 'furniture') return !state.serverOnline || !state.home || state.command?.status === 'pending' || (kind === 'furniture' && state.pet.friendship === undefined);
+    return false;
+  }
+
+  function inventory(next) {
+    const focused = document.activeElement?.dataset?.item, items = owned(next);
+    if (!items.some(i => i.id === picked)) picked = null;
+    $('items').replaceChildren(...items.map(item => {
+      const slot = node('button', undefined, 'slot'), name = item.id === 'water' ? 'Water' : words(item.id);
+      slot.type = 'button';
+      slot.dataset.item = item.id;
+      slot.disabled = blocked(item) && item.id !== 'diamond';
+      slot.setAttribute('aria-pressed', picked === item.id);
+      slot.append(window.petDraw.icon(look(item.id)), node('span', name), node('small', item.count === null ? 'Always' : `× ${item.count}`));
+      slot.addEventListener('pointerdown', e => {
+        if (blocked(item) || e.button > 0) return;
+        drag = { id: item.id, x: e.clientX, y: e.clientY, ghost: null, last: null };
+        dragged = false;
+      });
+      slot.addEventListener('click', () => {
+        if (dragged) { dragged = false; return; }
+        if (blocked(item)) return;
+        picked = picked === item.id ? null : item.id;
+        for (const other of $('items').children) other.setAttribute('aria-pressed', other.dataset.item === picked);
+        chosen();
+      });
+      return slot;
     }));
-    if (!stocked.length) shelf.append(node('p', `Put ${species.foods.slice(0, 2).map(f => words(f).toLowerCase()).join(' or ')} in the barrel.`));
+    if (!items.length) $('items').append(node('p', 'Nothing in the barrel yet. Buy something below.', 'fine'));
+    if (focused) $('items').querySelector(`[data-item="${CSS.escape(focused)}"]`)?.focus();
+    chosen();
   }
 
-  const feed = food => act('/pets/feed', { food }, () => say('Fetching it from the barrel…'));
+  // What the picked item can do without dragging.
+  function chosen() {
+    const kind = picked && kindOf(picked);
+    $('use').hidden = !kind;
+    for (const label of $('use').querySelectorAll('.cell')) label.hidden = kind !== 'furniture';
+    $('use').querySelector('button').textContent = { water: 'Give water', food: 'Feed', brush: 'Scrub', toy: 'Play', accessory: 'Put on or take off', furniture: 'Place' }[kind] || 'Use';
+    $('hint').textContent = !kind ? 'Drag something onto your pet or the floor. Or tap it first.'
+      : kind === 'furniture' ? 'Drag it onto the floor, or tap a square and press Place.'
+      : kind === 'brush' ? `Drag the brush back and forth over ${state.pet.name}.` : `Drag it onto ${state.pet.name}.`;
+  }
+
+  const point = (x, y) => { const box = $('stage').getBoundingClientRect(); return { x: x - box.left, y: y - box.top, inside: x >= box.left && x <= box.right && y >= box.top && y <= box.bottom }; };
+  const onPet = at => !!center && at.inside && Math.hypot(at.x - center.x, at.y - center.y) < Math.max(44, center.scale * 2.2);
+
+  function give(id, cell) {
+    const kind = kindOf(id);
+    if (kind === 'food') return act('/pets/feed', { food: id }, () => say('Fetching it from the barrel…'));
+    if (kind === 'water') return care('water');
+    if (kind === 'toy') return care('play');
+    if (kind === 'accessory') return act('/pets/wear', { item: state.pet.accessory === id.slice(5) ? null : id.slice(5) });
+    if (kind === 'brush') return scrub(25);
+    if (kind === 'furniture' && cell) return act('/pets/place', { item: id.slice(5), x: cell.x, z: cell.z }, () => say('Carrying it in…'));
+  }
+
+  async function scrub(amount) {
+    if (suds >= 100) return;
+    if (state.pet.stats.hygiene >= 90) return say(`${state.pet.name} is already clean.`, true);
+    suds = Math.min(100, suds + amount);
+    say(suds >= 100 ? 'Rinsing…' : `Scrubbing · ${Math.round(suds)}%`);
+    if (suds < 100) return;
+    await care('bathe');
+    suds = 0;
+  }
+
+  addEventListener('pointermove', e => {
+    if (!drag || !state?.pet) return;
+    if (!drag.ghost) {
+      if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 8) return;
+      drag.ghost = node('div', undefined, 'ghost');
+      drag.ghost.append(window.petDraw.icon(look(drag.id), 64));
+      document.body.append(drag.ghost);
+      picked = drag.id;
+      for (const other of $('items').children) other.setAttribute('aria-pressed', other.dataset.item === picked);
+      chosen();
+    }
+    drag.ghost.style.left = e.clientX + 'px';
+    drag.ghost.style.top = e.clientY + 'px';
+    const at = point(e.clientX, e.clientY), kind = kindOf(drag.id);
+    aim = kind === 'furniture' && at.inside ? window.petDraw.cellAt($('stage'), at.x, at.y) : null;
+    // A brush works while it moves over the pet.
+    if (kind === 'brush' && onPet(at) && drag.last) scrub(Math.hypot(e.clientX - drag.last[0], e.clientY - drag.last[1]) / 8);
+    drag.last = [e.clientX, e.clientY];
+  });
+  function letGo(e) {
+    if (!drag) return;
+    const { id, ghost } = drag;
+    drag = null; aim = null;
+    if (!ghost) return; // a tap, not a drag
+    ghost.remove();
+    dragged = true;
+    setTimeout(() => { dragged = false; }); // the click that may follow belongs to this drag
+    if (e.type === 'pointercancel' || !state?.pet) return;
+    const at = point(e.clientX, e.clientY), kind = kindOf(id);
+    if (kind === 'furniture') {
+      const cell = at.inside && window.petDraw.cellAt($('stage'), at.x, at.y);
+      if (cell) give(id, cell);
+    } else if (kind !== 'brush' && onPet(at)) give(id);
+  }
+  addEventListener('pointerup', letGo);
+  addEventListener('pointercancel', letGo);
 
   function shop(next) {
     const { rules, pet, barrel, coins } = next, waiting = next.command?.status === 'pending';
@@ -240,10 +331,10 @@
     $('earn').textContent = `Earn ${rules.dailyCoins} a day for looking after ${pet.name}. A diamond is worth ${rules.coinsPerDiamond}.`;
     $('trade').querySelector('button').disabled = waiting || !next.serverOnline || !next.home;
     $('shop').replaceChildren(...Object.entries(rules.shop).map(([id, item]) => {
-      const owned = barrel.some(i => i.id === 'shop:' + id), wearable = item.kind === 'accessory' && owned;
+      const owned = barrel.some(i => i.id === (id.startsWith('food:') ? id.slice(5) : 'shop:' + id)), wearable = item.kind === 'accessory' && owned;
       const card = node('button', undefined, 'item');
       card.type = 'button';
-      card.append(node('small', item.kind, 'eyebrow'), node('strong', item.label));
+      card.append(window.petDraw.icon(id.startsWith('food:') ? (id.includes('carrot') ? 'carrot' : 'food') : id === 'treat' ? 'food' : id), node('small', item.kind, 'eyebrow'), node('strong', item.label));
       card.append(node('small', wearable ? (pet.accessory === id ? 'Wearing. Tap to take off.' : 'Tap to wear.') : `${item.price} coins${owned ? ' · in the barrel' : ''}`));
       if (wearable) card.addEventListener('click', () => act('/pets/wear', { item: pet.accessory === id ? null : id }));
       else {
@@ -388,20 +479,22 @@
       const hop = calm.matches ? 0 : Math.abs(Math.sin(time / 140)) * 0.18;
       scene = { room, turns: 0, pet: { ...pet, scale: size, x: 4.5, z: 5, y: 1 + hop, facing: 0 } };
       if (progress >= 1) endMode(`${pet.name} had a great walk.`);
-    } else if (mode === 'bath') {
-      // A tub around the pet, with suds that build up as you scrub.
-      for (let i = 0; i < Math.floor(progress / 4); i++) {
-        const a = i * 2.4, r = 0.25 + (i % 5) * 0.11;
-        extras.push([spot.x + Math.cos(a) * r - 0.08, spot.y + 0.05 + (i % 7) * 0.09, spot.z + Math.sin(a) * r - 0.08, 0.16, 0.16, 0.16, '#eaf6ff']);
-      }
-      extras.push([spot.x - 0.75, spot.y, spot.z + 0.6, 1.5, 0.3, 0.15, '#c8d1da'], [spot.x + 0.6, spot.y, spot.z - 0.75, 0.15, 0.3, 1.5, '#c8d1da']);
-      scene = { room: state.room, turns, ceiling, pet: { ...pet, scale: size, ...spot, facing }, extras };
     } else {
       const doing = state.away ? null : pet.doing;
-      if (doing) follow(dt, doing); else wander(dt);
+      if (!suds) { if (doing) follow(dt, doing); else wander(dt); }
       const look = doing ? acted(doing, time, extras) : { squash: 1, hop: 0, facing };
-      // Where the next piece would go.
-      if (!$('panel-room').hidden) extras.push([$('across').value - 1 + 0.1, 1, $('back').value - 1 + 0.1, 0.8, 0.06, 0.8, '#2997ff']);
+      // Where a piece of furniture would go.
+      const square = aim || (picked && kindOf(picked) === 'furniture' ? { x: $('across').value - 1, z: $('back').value - 1 } : null);
+      if (square) extras.push([square.x + 0.1, 1, square.z + 0.1, 0.8, 0.06, 0.8, '#2997ff']);
+      // A tub around the pet, with suds that build up as you brush.
+      if (suds) {
+        for (let i = 0; i < Math.floor(suds / 4); i++) {
+          const a = i * 2.4, r = 0.25 + (i % 5) * 0.11;
+          extras.push([spot.x + Math.cos(a) * r - 0.08, spot.y + 0.05 + (i % 7) * 0.09, spot.z + Math.sin(a) * r - 0.08, 0.16, 0.16, 0.16, '#eaf6ff']);
+        }
+        extras.push([spot.x - 0.75, spot.y, spot.z + 0.6, 1.5, 0.3, 0.15, '#c8d1da'], [spot.x + 0.6, spot.y, spot.z - 0.75, 0.15, 0.3, 1.5, '#c8d1da']);
+        target = null; // it stands still for its bath
+      }
       const hop = pet.species === 'rabbit' && target && !calm.matches ? Math.abs(Math.sin(time / 110)) * 0.22 : look.hop;
       scene = { room: state.room, turns, ceiling, extras, pet: state.away ? null : { ...pet, scale: size, ...spot, y: spot.y + hop, facing: look.facing, squash: look.squash } };
     }
@@ -426,23 +519,11 @@
 
   function endMode(text) {
     mode = null; progress = 0; hearts = 40;
-    $('scrub').hidden = true;
-    $('stage').classList.remove('scrubbing');
-    for (const id of ['bathe', 'walk', 'pet', 'water']) $(id).disabled = false;
+    for (const id of ['walk', 'pet']) $(id).disabled = false;
     $('walk-text').textContent = 'A walk lifts their mood and takes some energy.';
     say(text);
     built = '';
     load();
-  }
-
-  async function scrub(amount) {
-    if (mode !== 'bath' || progress >= 100) return;
-    progress = Math.min(100, progress + amount);
-    $('scrub').textContent = progress >= 100 ? 'Rinsing…' : `Scrub · ${Math.round(progress)}%`;
-    if (progress < 100) return;
-    const result = await act('/pets/care', { action: 'bathe' });
-    endMode(result ? result.message + (result.coins ? ` +${result.coins} coins` : '') : $('message').textContent);
-    if (!result) { $('message').classList.add('error'); hearts = 0; }
   }
 
   // ---- Wiring ---------------------------------------------------------------------------------
@@ -450,52 +531,24 @@
   $('ceiling').value = ceiling;
   $('ceiling').addEventListener('input', e => { ceiling = Number(e.target.value); localStorage.setItem('pets-ceiling', ceiling); });
   $('turn').addEventListener('click', () => { turns = (turns + 1) % 4; });
-  $('bathe').addEventListener('click', () => {
-    if (state.pet.stats.hygiene >= 90) return say(`${state.pet.name} is already clean.`, true);
-    mode = 'bath'; progress = 0; target = null;
-    $('scrub').hidden = false; $('scrub').textContent = 'Scrub · 0%';
-    $('stage').classList.add('scrubbing');
-    $('bathe').disabled = $('walk').disabled = $('play').disabled = $('pet').disabled = $('water').disabled = true;
-    $('doing').textContent = '';
-    say(`Rub ${state.pet.name} to scrub, or press Scrub.`);
-  });
-  $('scrub').addEventListener('click', () => scrub(20));
-  let rubbing = null;
-  $('stage').addEventListener('pointerdown', e => { if (mode === 'bath') rubbing = [e.clientX, e.clientY]; });
-  addEventListener('pointerup', () => { rubbing = null; });
-  addEventListener('pointercancel', () => { rubbing = null; });
-  $('stage').addEventListener('pointermove', e => {
-    if (!rubbing || mode !== 'bath' || !center) return;
-    const box = $('stage').getBoundingClientRect(), moved = Math.hypot(e.clientX - rubbing[0], e.clientY - rubbing[1]);
-    rubbing = [e.clientX, e.clientY];
-    if (Math.hypot(e.clientX - box.left - center.x, e.clientY - box.top - center.y) < center.scale * 2.2) scrub(moved / 12);
-  });
-  $('stage').addEventListener('dragover', e => { e.preventDefault(); $('stage').classList.add('drop'); });
-  $('stage').addEventListener('dragleave', () => $('stage').classList.remove('drop'));
-  $('stage').addEventListener('drop', e => {
-    e.preventDefault();
-    $('stage').classList.remove('drop');
-    const food = e.dataTransfer.getData('text/plain');
-    if (food && state?.barrel.some(i => i.id === food)) feed(food);
-  });
   const care = action => act('/pets/care', { action, requestId: crypto.randomUUID() }, r => { say(r.message + (r.coins ? ` +${r.coins} coins` : '')); hearts = 40; });
-  $('play').addEventListener('click', () => care('play'));
   $('pet').addEventListener('click', () => care('pet'));
-  $('water').addEventListener('click', () => care('water'));
+  // Tapping the floor picks the square for a piece of furniture.
   $('stage').addEventListener('click', e => {
-    if ($('panel-room').hidden || mode) return;
-    const box = $('stage').getBoundingClientRect(), cell = window.petDraw.cellAt($('stage'), e.clientX - box.left, e.clientY - box.top);
+    if (!picked || kindOf(picked) !== 'furniture' || mode) return;
+    const at = point(e.clientX, e.clientY), cell = window.petDraw.cellAt($('stage'), at.x, at.y);
     if (cell) { $('across').value = cell.x + 1; $('back').value = cell.z + 1; }
   });
-  $('place').addEventListener('submit', e => {
+  $('use').addEventListener('submit', e => {
     e.preventDefault();
-    act('/pets/place', { item: $('piece').value, x: Number($('across').value) - 1, z: Number($('back').value) - 1 }, () => say('Carrying it in…'));
+    if (picked) give(picked, { x: Number($('across').value) - 1, z: Number($('back').value) - 1 });
   });
   $('walk').addEventListener('click', async () => {
     const result = await act('/pets/care', { action: 'walk' });
     if (!result) return;
     mode = 'walk'; progress = 0;
-    $('walk').disabled = $('bathe').disabled = true;
+    $('walk').disabled = true;
+    built = ''; // the inventory rests during a walk
     $('walk-text').textContent = `Strolling with ${state.pet.name}…` + (result.coins ? ` +${result.coins} coins` : '');
     $('stage').scrollIntoView({ block: 'center', behavior: calm.matches ? 'auto' : 'smooth' });
   });
