@@ -9,6 +9,7 @@
   let state = null, busy = false, seenCommand = null, timer = 0, built = '';
   // What is on the canvas: where the pet is, and any activity (bath or walk) taking over.
   let acting = 0; // which behavior the pet on screen has started
+  let react = null; // a short animation answering something you just did
   let picked = null, drag = null, dragged = false, suds = 0, aim = null; // the inventory
   let ceiling = Number(localStorage.getItem('pets-ceiling')) || 5, turns = 0, spot = null, target = null, pause = 0, facing = 0, spots = [], mode = null, progress = 0, hearts = 0, center = null;
 
@@ -68,7 +69,7 @@
     state = null; built = '';
     $('title').textContent = 'Family Pets';
     $('lead').textContent = 'A pet that lives in your Minecraft world.';
-    $('game').hidden = $('setup').hidden = true;
+    $('game').hidden = $('setup').hidden = $('runaway').hidden = true;
     $('gate-card').hidden = false;
     $('gate-title').textContent = title;
     $('gate-text').textContent = text;
@@ -86,6 +87,9 @@
     $('setup').hidden = next.status !== 'new';
     $('game').hidden = next.status === 'new';
     $('care').hidden = next.status !== 'ok';
+    const gone = next.status === 'ok' && !!next.away;
+    $('runaway').hidden = !gone;
+    if (gone) { $('game').hidden = true; return runaway(next); }
     if (next.status === 'new') return setup(next);
     if (next.status === 'waiting') return waiting(next);
     const { pet } = next;
@@ -112,10 +116,36 @@
     if (!spot || !spots.some(s => s.x + 0.5 === spot.x && s.z + 0.5 === spot.z) && !target) place();
     const command = next.command;
     if (command && command.id !== seenCommand && command.status !== 'pending') {
-      if (!first && command.message) { say(command.message, command.status === 'failed'); if (command.type === 'feed' && command.status === 'done') hearts = 40; }
+      if (!first && command.message) { say(command.message, command.status === 'failed'); if (command.type === 'feed' && command.status === 'done') { hearts = 40; react = { name: 'eat', until: Date.now() + 4000 }; } }
       seenCommand = command.id;
     }
     for (const id of ['walk', 'pet']) $(id).disabled = !!next.away || !!mode;
+  }
+
+  // Shown instead of the game until the pet is lured home.
+  function runaway(next) {
+    const { pet, away, home, rules, coins } = next, species = rules.species[pet.species];
+    const food = words(species.favorite).toLowerCase(), days = rules.runawayDays || 7;
+    $('title').textContent = `${pet.name} ran away!`;
+    $('lead').textContent = 'Nothing is lost. You can bring them back.';
+    $('runaway-reason').textContent = `Nobody fed, bathed, walked, played with or petted ${pet.name} for more than ${days} days, so they went off on their own. Your bond and their memories are still there.`;
+    let where = `Search around x ${away.x}, z ${away.z}`;
+    if (home) {
+      // In Minecraft, north is toward lower z and east toward higher x.
+      const dx = away.x - home.x, dz = away.z - home.z, far = Math.round(Math.hypot(dx, dz) / 25) * 25;
+      const way = ['east', 'southeast', 'south', 'southwest', 'west', 'northwest', 'north', 'northeast'][(Math.round(Math.atan2(dz, dx) / (Math.PI / 4)) + 8) % 8];
+      where += `, about ${far} blocks ${way} of their home`;
+    }
+    $('runaway-where').textContent = where + '.';
+    $('runaway-food').textContent = `Take ${food} with you. It is their favorite, and nothing else will do.`;
+    $('runaway-offer').textContent = `When you find ${pet.name}, hold the ${food} and right-click them.`;
+    const item = rules.shop['food:' + species.favorite], buy = $('runaway-buy');
+    buy.hidden = !item;
+    if (item) {
+      buy.textContent = `Send ${food} to the barrel · ${item.price} coins`;
+      buy.disabled = coins < item.price || !next.serverOnline || !home || next.command?.status === 'pending';
+    }
+    built = ''; // the inventory is rebuilt when they are back
   }
 
   function mood(pet) {
@@ -420,7 +450,7 @@
   // What the behavior looks like once there: how it sits or lies, and any movement or bits around it.
   function acted(doing, time, extras) {
     const still = !target, moving = !calm.matches;
-    const look = { squash: still && doing.pose === 'sleep' ? 0.55 : still && doing.pose === 'sit' ? 0.82 : 1, hop: 0, facing };
+    const look = { hop: 0, facing };
     if (still && (doing.look || doing.move === 'owner')) look.facing = [0, 3, 2, 1].find(f => (f + turns) % 4 === 0);
     if (!moving) return look;
     if (doing.fx === 'hop') look.hop = Math.abs(Math.sin(time / 170)) * 0.35;
@@ -434,6 +464,18 @@
       }
     }
     return look;
+  }
+
+  // Which animation shows right now: what you just did, then walking, then what the pet chose.
+  function animation(doing, time) {
+    const t = calm.matches ? 0 : time / 1000;
+    if (suds) return { name: 'shake', t };
+    if (react && react.until > Date.now()) return { name: react.name, t };
+    if (target) return { name: 'walk', t };
+    if (!doing) return { name: 'idle', t };
+    const byName = { ears_up: 'alert', startle: 'alert', stretch: 'bow', play_bow: 'bow', 'trick:stay': 'sit' }[doing.id];
+    const byFx = { dig: 'dig', nibble: 'eat', groom: 'groom', thump: 'thump', sound: 'call', mimic: 'call', turn: 'look', hearts: 'love', hop: 'hop' }[doing.fx];
+    return { name: byName || { sleep: 'sleep', sit: 'sit' }[doing.pose] || byFx || 'idle', t };
   }
 
   // Walks to a neighbouring spot now and then. Reduced motion keeps the pet still.
@@ -461,7 +503,7 @@
     if (dt < 1 / 40) return;
     last = time;
     if (state?.status === 'waiting') { window.petDraw.render($('stage'), { room: state.room, turns, ceiling, pet: null }); return; }
-    if (state?.status !== 'ok' || !spot) return;
+    if (state?.status !== 'ok' || !spot || state.away) return;
     const { pet } = state, size = (pet.adult ? 1.7 : 1.2);
     const extras = [];
     let scene;
@@ -477,12 +519,12 @@
       }
       const room = { cells, palette: [{ c: '#b9975b', h: 1 }, { c: '#6fae4a', h: 1 }, { c: '#66a343', h: 1 }, { c: '#7a5a35', h: 1, s: 1 }, { c: '#3f7f34', h: 1 }] };
       const hop = calm.matches ? 0 : Math.abs(Math.sin(time / 140)) * 0.18;
-      scene = { room, turns: 0, pet: { ...pet, scale: size, x: 4.5, z: 5, y: 1 + hop, facing: 0 } };
+      scene = { room, turns: 0, pet: { ...pet, scale: size, x: 4.5, z: 5, y: 1 + hop, facing: 0, anim: { name: 'walk', t: calm.matches ? 0 : time / 1000 } } };
       if (progress >= 1) endMode(`${pet.name} had a great walk.`);
     } else {
       const doing = state.away ? null : pet.doing;
       if (!suds) { if (doing) follow(dt, doing); else wander(dt); }
-      const look = doing ? acted(doing, time, extras) : { squash: 1, hop: 0, facing };
+      const look = doing ? acted(doing, time, extras) : { hop: 0, facing };
       // Where a piece of furniture would go.
       const square = aim || (picked && kindOf(picked) === 'furniture' ? { x: $('across').value - 1, z: $('back').value - 1 } : null);
       if (square) extras.push([square.x + 0.1, 1, square.z + 0.1, 0.8, 0.06, 0.8, '#2997ff']);
@@ -496,7 +538,7 @@
         target = null; // it stands still for its bath
       }
       const hop = pet.species === 'rabbit' && target && !calm.matches ? Math.abs(Math.sin(time / 110)) * 0.22 : look.hop;
-      scene = { room: state.room, turns, ceiling, extras, pet: state.away ? null : { ...pet, scale: size, ...spot, y: spot.y + hop, facing: look.facing, squash: look.squash } };
+      scene = { room: state.room, turns, ceiling, extras, pet: state.away ? null : { ...pet, scale: size, ...spot, y: spot.y + hop, facing: look.facing, anim: animation(doing, time) } };
     }
     center = window.petDraw.render($('stage'), scene);
     if (!mode && center && pet.doing?.fx === 'sleep' && !state.away && !target) {
@@ -531,7 +573,11 @@
   $('ceiling').value = ceiling;
   $('ceiling').addEventListener('input', e => { ceiling = Number(e.target.value); localStorage.setItem('pets-ceiling', ceiling); });
   $('turn').addEventListener('click', () => { turns = (turns + 1) % 4; });
-  const care = action => act('/pets/care', { action, requestId: crypto.randomUUID() }, r => { say(r.message + (r.coins ? ` +${r.coins} coins` : '')); hearts = 40; });
+  const care = action => act('/pets/care', { action, requestId: crypto.randomUUID() }, r => {
+    say(r.message + (r.coins ? ` +${r.coins} coins` : ''));
+    hearts = 40;
+    react = { name: { water: 'eat', bathe: 'shake', play: 'bow', pet: 'love' }[action] || 'love', until: Date.now() + 3000 };
+  });
   $('pet').addEventListener('click', () => care('pet'));
   // Tapping the floor picks the square for a piece of furniture.
   $('stage').addEventListener('click', e => {
@@ -543,6 +589,7 @@
     e.preventDefault();
     if (picked) give(picked, { x: Number($('across').value) - 1, z: Number($('back').value) - 1 });
   });
+  $('runaway-buy').addEventListener('click', () => act('/pets/buy', { item: 'food:' + state.rules.species[state.pet.species].favorite }, () => say('On its way to your barrel…')));
   $('walk').addEventListener('click', async () => {
     const result = await act('/pets/care', { action: 'walk' });
     if (!result) return;

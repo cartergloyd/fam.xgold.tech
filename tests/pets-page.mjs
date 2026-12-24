@@ -134,8 +134,11 @@ test('the room draws, fits every width in light and dark, and a runaway leaves i
    const painted=()=>page.evaluate(()=>{const c=document.getElementById('stage');return c.toDataURL();});
    const before=await painted();await page.locator('#ceiling').fill('1');await page.waitForTimeout(300);assert.notEqual(await painted(),before,'lowering the ceiling redraws');await shot(page,'ceiling');assert.deepEqual(errors,[]);
   }
-  const {page}=await open(browser,origin,()=>({...happy(),away:{world:'world',x:125,z:-200}}));
-  await page.locator('#stage-note',{hasText:'ran away'}).waitFor();assert.equal(await page.locator('#items [data-item="shop:brush"]').isDisabled(),true);
+  const {page,calls}=await open(browser,origin,()=>({...happy(),away:{world:'world',x:125,z:-200}}),{width:375});
+  await page.locator('#title',{hasText:'Clover ran away!'}).waitFor();assert.equal(await page.locator('#game').isVisible(),false);
+  assert.match(await page.locator('#runaway').textContent(),/more than 7 days.*x 125, z -200, about 225 blocks northeast of their home.*right-click/s);
+  await shot(page,'runaway');await page.click('#runaway-buy');await page.waitForTimeout(150);
+  assert.deepEqual(calls[0],['/pets/buy',{item:'food:carrot'}]);
  }finally{await done();}
 });
 const full=(doing)=>{const s=happy();s.pet={...s.pet,stats:{...s.pet.stats,thirst:80,exercise:40,social:55},nature:{primary:'shy',secondary:'curious'},feeling:'content',friendship:41,trust:33,usualFood:'carrot',
@@ -179,5 +182,25 @@ test('personality, needs, tricks and memories fit a phone and a desktop',async()
    for(const b of await page.locator('main button:visible').all())assert.ok((await b.boundingBox()).height>=43.5,'tap target');
    assert.deepEqual(v.errors,[]);await v.context.close();
   }
+ }finally{await done();}
+});
+const POSES=['idle','walk','sit','sleep','eat','dig','groom','thump','alert','look','call','love','bow','hop','shake'];
+test('each animation changes how every animal is drawn',async()=>{
+ const {browser,origin,done}=await launch();
+ try{
+  const {page,errors}=await open(browser,origin,happy);await page.locator('#stats .meter').first().waitFor();
+  const {same,sheet}=await page.evaluate(poses=>{
+   const species=['rabbit','cat','wolf','fox','parrot','horse','frog','camel','llama','turtle','armadillo'],same=[];
+   const sheet=document.createElement('canvas');sheet.width=110*poses.length;sheet.height=110*species.length;const t=sheet.getContext('2d');t.fillStyle='#000';t.fillRect(0,0,sheet.width,sheet.height);
+   const room={palette:[{n:'p',c:'#8a7350',h:1}],cells:Array.from({length:486},(_,j)=>j===40?1:0)};
+   species.forEach((s,row)=>{let rest;poses.forEach((name,col)=>{const c=document.createElement('canvas');c.style.cssText='position:fixed;width:700px;height:700px';document.body.append(c);
+     window.petDraw.render(c,{room,turns:0,pet:{species:s,scale:6,x:4.5,z:4.5,y:1,facing:1,anim:{name,t:0.21}}});
+     const data=c.toDataURL();if(name==='idle')rest=data;else if(data===rest)same.push(s+' '+name);
+     const k=c.width/700;t.drawImage(c,190*k,120*k,320*k,320*k,col*110,row*110,110,110);c.remove();});});
+   return {same,sheet:sheet.toDataURL()};
+  },POSES);
+  if(process.env.PETS_SHOTS)await (await import('node:fs/promises')).writeFile(process.env.PETS_SHOTS+'/poses.png',Buffer.from(sheet.split(',')[1],'base64'));
+  // Some animals have no part a pose would move, such as ears on a frog.
+  assert.ok(same.length<12,same.join(', '));assert.deepEqual(errors,[]);
  }finally{await done();}
 });

@@ -353,7 +353,7 @@ export default function petsHub(router, { database }, options) {
   };
 
   async function state(user) {
-    const base = { serverOnline: clock() - polled < 15000, rules: { species: RULES.species, shop: RULES.shop, coinsPerDiamond: RULES.coinsPerDiamond, dailyCoins: RULES.dailyCoins, adultAfterCareDays: RULES.adultAfterCareDays } };
+    const base = { serverOnline: clock() - polled < 15000, rules: { runawayDays: RULES.runawayDays, species: RULES.species, shop: RULES.shop, coinsPerDiamond: RULES.coinsPerDiamond, dailyCoins: RULES.dailyCoins, adultAfterCareDays: RULES.adultAfterCareDays } };
     if (!allowed(user)) return { status: 'closed', ...base };
     if (!linked(user)) return { status: 'unlinked', ...base };
     let pet = await database('family_pets').where({ user_id: user.id }).first();

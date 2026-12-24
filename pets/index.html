@@ -4,9 +4,9 @@
 <title>Family Pets</title>
 <meta name="description" content="Look after your pet on the family Minecraft server, from the browser.">
 <meta name="robots" content="noindex">
-<link rel="stylesheet" href="/tokens.css"><link rel="stylesheet" href="/ribbon.css?v=6"><link rel="stylesheet" href="/family-account.css?v=3"><link rel="stylesheet" href="/pets/page.css?v=6">
+<link rel="stylesheet" href="/tokens.css"><link rel="stylesheet" href="/ribbon.css?v=6"><link rel="stylesheet" href="/family-account.css?v=3"><link rel="stylesheet" href="/pets/page.css?v=7">
 <script src="/family-directory.js?v=3"></script><script src="/profile-match.js?v=1"></script><script src="/family-account.js?v=3"></script><script src="/ribbon.js?v=7" defer></script>
-<script src="/pets/draw.js?v=6" defer></script><script src="/pets/page.js?v=6" defer></script>
+<script src="/pets/draw.js?v=7" defer></script><script src="/pets/page.js?v=8" defer></script>
 </head><body>
 <family-ribbon></family-ribbon>
 <main>
@@ -29,6 +29,20 @@
 </ol>
 <p class="fine">Food and diamonds go in the barrel, so leave yourself a way down to it.</p>
 <p id="animals" class="fine"></p>
+</section>
+
+<section id="runaway" class="card center" aria-labelledby="runaway-why" hidden>
+<h2 id="runaway-why">They left to look after themselves.</h2>
+<p id="runaway-reason"></p>
+<h2>Bring them home.</h2>
+<ol>
+<li id="runaway-where"></li>
+<li id="runaway-food"></li>
+<li id="runaway-offer"></li>
+</ol>
+<button type="button" id="runaway-buy" class="button" hidden></button>
+<a class="link" href="/mc/">Open the map ›</a>
+<p class="fine">The spot is rounded, so look around it. Opening your pet barrel in game gives the same hint.</p>
 </section>
 
 <div id="game" hidden>

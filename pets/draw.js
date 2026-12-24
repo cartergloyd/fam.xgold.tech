@@ -89,6 +89,86 @@
     return [];
   }
 
+  /**
+   * Moves the body parts for one moment of an animation. Parts are told apart by where they sit on the
+   * model: legs stand on the ground, the head is in front above the neck, the tail hangs out behind.
+   * anim: { name, t } with t in seconds. t stays 0 for people who asked for less motion, leaving a still pose.
+   */
+  function animate(species, model, parts, anim) {
+    const { name = 'idle', t = 0 } = anim || {}, moving = t > 0;
+    const neck = model.neck[0], legH = Math.max(...model.boxes.filter(b => b[1] === 0).map(b => b[4]));
+    const wave = (speed, phase = 0) => moving ? Math.sin(t * speed + phase) : 0;
+    const blink = moving && t % 4 < 0.14;
+    return parts.map(part => {
+      let [x, y, z, w, h, d, c] = part;
+      const cx = x + w / 2, cy = y + h / 2, cz = z + d / 2;
+      const leg = y === 0, head = !leg && cy >= neck - 0.03 && cz > 0.02, tail = !leg && !head && cz < -0.15;
+      const ear = head && cy > model.head[0] - 0.05, eye = c === '#1d1d1f' && d === 0.02;
+      const wing = species === 'parrot' && !leg && Math.abs(cx) > 0.12 && !head;
+      const front = cz > 0, side = cx < 0 ? -1 : 1;
+      const raise = up => { y = Math.max(0, y + up); };
+      // Always a little alive: breathing, a tail that sways, a blink.
+      if (!leg && !head && !tail) h *= 1 + 0.03 * wave(2.2);
+      if (tail) x += 0.03 * wave(2);
+      if (ear && moving && t % 5 < 0.25) h *= 0.75;
+      if (eye && (blink || name === 'sleep')) { y += h / 2; h = 0.015; }
+
+      if (name === 'walk') {
+        const step = wave(11, (side > 0) === front ? 0 : Math.PI);
+        if (leg) { raise(Math.max(0, step) * legH * 0.45); z += step * 0.06; }
+        if (head) raise(0.02 * wave(22));
+        if (tail) x += 0.04 * wave(11);
+      } else if (name === 'sit') {
+        // Hindquarters down, front stays up. A short animal sits up on them instead.
+        if (legH < 0.15) { if (head) raise(0.1); if (leg && front) raise(0.07); if (!leg && !head && !tail && !front) raise(-legH / 2); }
+        // A tall one folds its legs, the hind ones most; head and body come down together.
+        else if (leg) h *= front ? 0.6 : 0.3;
+        else raise(tail ? -legH * 0.7 : -legH * 0.4);
+      } else if (name === 'sleep') {
+        if (leg) { h = Math.min(h, 0.05); z += front ? 0.06 : -0.03; }
+        else { raise(-legH * 0.85); if (head) raise(-Math.min(0.14, neck * 0.4)); if (!head) h *= 1 + 0.05 * wave(1.4); }
+        if (ear) h *= 0.6;
+      } else if (name === 'eat') {
+        if (head) { raise(-(neck - 0.08) * (0.7 + 0.3 * Math.abs(wave(7)))); z += 0.07; }
+      } else if (name === 'dig') {
+        if (head) { raise(-(neck - 0.1)); z += 0.06; }
+        if (leg && front) { z += 0.09 * wave(18, side > 0 ? 0 : Math.PI); raise(Math.max(0, wave(18, side)) * 0.07); }
+        if (tail) raise(0.05);
+      } else if (name === 'groom') {
+        if (head) { x += 0.09; raise(-neck * 0.25 - 0.05 * Math.abs(wave(9))); }
+        if (leg && front && side > 0) { raise(legH * 0.5 + 0.03 * wave(9)); z += 0.06; }
+      } else if (name === 'thump') {
+        if (leg && !front && side > 0 && (!moving || t % 1.4 < 0.5)) raise(0.11 * Math.abs(wave(25)));
+        if (ear) h *= 1.3;
+      } else if (name === 'alert') {
+        if (ear) h *= 1.35;
+        if (head) raise(0.06);
+      } else if (name === 'look') {
+        if (head) x += 0.09 * wave(1.6);
+      } else if (name === 'call') {
+        if (head) { raise(0.09 + 0.02 * wave(14)); z -= 0.04; }
+        if (!leg && !head && !tail) h *= 1 + 0.12 * Math.max(0, wave(8));
+      } else if (name === 'love') {
+        if (head) { raise(-0.04 + 0.02 * wave(5)); x += 0.05 * wave(5); }
+        if (tail) x += 0.12 * wave(14);
+        if (eye) { y += h / 3; h *= 0.35; }
+      } else if (name === 'bow') {
+        if (leg && front) { h *= 0.45; z += 0.08; }
+        else if (head) raise(-legH * 0.6);
+        else if (!leg) raise(front ? -legH * 0.45 : 0.02);
+        if (tail) { raise(0.08); x += 0.1 * wave(12); }
+      } else if (name === 'hop') {
+        if (leg) raise(0.05 * Math.abs(wave(6)));
+        if (ear) { z -= 0.05 * Math.abs(wave(6)); h *= 0.85; }
+      } else if (name === 'shake') {
+        if (!leg) x += 0.06 * wave(42);
+        if (ear) x += 0.05 * wave(42, 1.5);
+      }
+      if (wing && ['walk', 'hop', 'call', 'love', 'shake'].includes(name)) { x += side * 0.07 * Math.abs(wave(16)); raise(0.1 * Math.abs(wave(16))); }
+      return [x, y, z, w, h, d, c];
+    });
+  }
+
   /** Turns a box a quarter at a time about the point (cx, cz). */
   function rotate([x, y, z, w, h, d, c], turns, cx, cz) {
     let a = x - cx, b = z - cz, wide = w, deep = d;
@@ -175,9 +255,9 @@
       const model = MODELS[pet.species] || MODELS.rabbit, size = pet.scale || 1;
       const [px, , pz] = rotate([pet.x, 0, pet.z, 0, 0, 0, ''], turns, mid, mid);
       const facing = ((pet.facing || 0) + turns) % 4;
-      const parts = [...coated(pet.species, pet.variant, model.boxes), ...accessory(pet.accessory, model)]
+      const parts = animate(pet.species, model, [...coated(pet.species, pet.variant, model.boxes), ...accessory(pet.accessory, model)], pet.anim)
         .map(part => rotate(part, facing, 0, 0))
-        .map(([x, y, z, w, h, d, c]) => [px + x * size, pet.y + y * size * (pet.squash || 1), pz + z * size, w * size, h * size * (pet.squash || 1), d * size, c])
+        .map(([x, y, z, w, h, d, c]) => [px + x * size, pet.y + y * size, pz + z * size, w * size, h * size, d * size, c])
         .sort((a, b) => (a[0] + a[3] / 2 + a[2] + a[5] / 2 + a[1] + a[4] / 2) - (b[0] + b[3] / 2 + b[2] + b[5] / 2 + b[1] + b[4] / 2));
       things.push({ boxes: parts, key: px + pz + 0.01, y: Math.floor(pet.y), alpha: 1 });
     }
