@@ -50,6 +50,13 @@ CREATE UNIQUE INDEX IF NOT EXISTS family_pet_commands_pending ON family_pet_comm
 ALTER TABLE family_pets OWNER TO fam;
 ALTER TABLE family_pet_ledger OWNER TO fam;
 ALTER TABLE family_pet_commands OWNER TO fam;
+-- Minigame saves, one per member and game.
+CREATE TABLE IF NOT EXISTS family_pet_games (
+ user_id uuid NOT NULL REFERENCES family_users(id), game text NOT NULL,
+ state jsonb, best integer NOT NULL DEFAULT 0, played_at bigint NOT NULL DEFAULT 0,
+ PRIMARY KEY (user_id, game)
+);
+ALTER TABLE family_pet_games OWNER TO fam;
 -- Playtesters. To open the game to every linked member, set "open": true in pets-rules.json.
 UPDATE family_users SET pets_tester=true WHERE name IN ('Carter','Marisa');
 COMMIT;

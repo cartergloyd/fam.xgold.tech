@@ -105,6 +105,22 @@ export function shopFor(species) {
   return { ...food, ...RULES.shop };
 }
 
+// A saved 2048 board, rebuilt from only the fields the game reads. Null means no game in progress.
+export function clean2048(state) {
+  if (state === null) return null;
+  const cells = state?.grid?.cells;
+  const tile = (t, x, y) => t === null || (t?.position?.x === x && t.position.y === y && t.value >= 2 && t.value <= 131072 && Number.isInteger(Math.log2(t.value)));
+  const good = state?.grid?.size === 4 && Array.isArray(cells) && cells.length === 4
+    && cells.every((column, x) => Array.isArray(column) && column.length === 4 && column.every((t, y) => tile(t, x, y)))
+    && Number.isInteger(state.score) && state.score >= 0 && state.score <= 5000000
+    && [state.over, state.won, state.keepPlaying].every(v => typeof v === 'boolean');
+  if (!good) return undefined;
+  return {
+    grid: { size: 4, cells: cells.map(column => column.map(t => t && { position: { x: t.position.x, y: t.position.y }, value: t.value })) },
+    score: state.score, over: state.over, won: state.won, keepPlaying: state.keepPlaying,
+  };
+}
+
 export default function petsHub(router, { database }, options) {
   const { sessionUser } = options;
   const secret = options.secret || process.env.SECRET;
@@ -412,6 +428,22 @@ export default function petsHub(router, { database }, options) {
     const [row] = await trx('family_pet_commands').insert({ pet_id: pet.id, type, args: JSON.stringify(args) }).returning('*');
     return row;
   }
+
+  // Craft 2048 saves, open to every signed-in family member. Scores come from the browser, so they pay nothing.
+  const save2048 = row => ({ best: row?.best || 0, state: row ? json(row.state) : null, at: row ? Number(row.played_at) : 0 });
+  const row2048 = user => database('family_pet_games').where({ user_id: user.id, game: '2048' }).first();
+  router.get('/pets/game/2048', web(async (_req, res, user) => res.json(save2048(await row2048(user)))));
+  router.post('/pets/game/2048', web(async (req, res, user) => {
+    const { best, at } = req.body || {}, state = clean2048(req.body?.state);
+    if (state === undefined || !(int(best, 5000000) >= 0) || !Number.isSafeInteger(at) || at < 0) failure(400, 'That save could not be read.');
+    const played = Math.min(at, clock() + 60000);
+    // The newest game wins; the best score only ever goes up.
+    await database.raw(`INSERT INTO family_pet_games AS g (user_id, game, state, best, played_at) VALUES (?, '2048', ?::jsonb, ?, ?)
+      ON CONFLICT (user_id, game) DO UPDATE SET best = GREATEST(g.best, EXCLUDED.best),
+      state = CASE WHEN EXCLUDED.played_at >= g.played_at THEN EXCLUDED.state ELSE g.state END,
+      played_at = GREATEST(g.played_at, EXCLUDED.played_at)`, [user.id, JSON.stringify(state), best, played]);
+    res.json(save2048(await row2048(user)));
+  }));
 
   router.get('/pets/me', web(async (_req, res, user) => res.json(await state(user))));
 

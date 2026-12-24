@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Craft 2048</title>
+<meta name="description" content="2048, played with Minecraft items.">
+<meta name="robots" content="noindex">
+<link rel="stylesheet" href="/tokens.css"><link rel="stylesheet" href="/ribbon.css?v=6"><link rel="stylesheet" href="/family-account.css?v=3"><link rel="stylesheet" href="/pets/2048/page.css?v=1">
+<script src="/family-directory.js?v=3"></script><script src="/profile-match.js?v=1"></script><script src="/family-account.js?v=3"></script><script src="/ribbon.js?v=7" defer></script>
+<script src="/pets/2048/engine/tile.js" defer></script><script src="/pets/2048/engine/grid.js" defer></script><script src="/pets/2048/engine/game_manager.js" defer></script><script src="/pets/2048/game.js?v=1" defer></script>
+</head><body>
+<family-ribbon></family-ribbon>
+<main>
+<header><h1>Craft 2048.</h1><p class="lead">Match two items to craft the next one.</p></header>
+<div class="bar">
+<p>Score <strong id="score">0</strong></p>
+<p>Best <strong id="best">0</strong></p>
+<button type="button" id="new" class="button secondary">New game</button>
+</div>
+<div class="wrap">
+<div id="board" class="board" role="group" tabindex="0" aria-label="Game board"></div>
+<div id="over" class="over" hidden><h2 id="over-title"></h2><div class="pair"><button type="button" id="keep" class="button" hidden>Keep going</button><button type="button" id="again" class="button secondary">New game</button></div></div>
+</div>
+<p id="said" class="sr" aria-live="polite"></p>
+<p class="fine">Swipe, or use the arrow keys.</p>
+<p id="save" class="fine" role="status"></p>
+<button type="button" id="signin" class="link" hidden>Sign in to keep your game ›</button>
+<ul id="ladder" class="ladder" aria-label="Items in order"></ul>
+<footer class="fine"><a href="/pets/">Family Pets ›</a><br>Built on <a href="https://github.com/gabrielecirulli/2048">2048</a> by Gabriele Cirulli (<a href="/pets/2048/engine/LICENSE.txt">MIT licence</a>).</footer>
+</main>
+</body></html>

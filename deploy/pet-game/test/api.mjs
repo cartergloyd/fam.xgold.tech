@@ -194,6 +194,18 @@ assert.equal(command.args.material, 'carrot'); assert.equal(command.args.plain, 
 ok(await report(command.id, true, [{ id: 'carrot', count: 1 }, { id: 'brush', count: 1 }]));
 ok(await call('POST', '/pets/care', web(carter), { action: 'bathe' }));
 
+// Craft 2048 saves: the newest board wins, the best score never drops, junk is refused
+const board = v => ({ grid: { size: 4, cells: [0, 1, 2, 3].map(x => [0, 1, 2, 3].map(y => x + y ? null : { position: { x, y }, value: v })) }, score: v, over: false, won: false, keepPlaying: false });
+const play = (body, u = stranger) => call('POST', '/pets/game/2048', web(u), body);
+assert.deepEqual(ok(await call('GET', '/pets/game/2048', web(stranger))), { best: 0, state: null, at: 0 });
+ok(await play({ best: 100, state: board(8), at: now }));
+assert.deepEqual(ok(await play({ best: 40, state: board(2), at: now - 1000 })), { best: 100, state: board(8), at: now });
+assert.deepEqual(ok(await play({ best: 100, state: null, at: now + 1 })), { best: 100, state: null, at: now + 1 });
+no(await play({ best: 1, state: board(3), at: now }), 400);
+no(await play({ best: -1, state: null, at: now }), 400);
+no(await call('GET', '/pets/game/2048', {}), 401);
+assert.equal(ok(await call('GET', '/pets/game/2048', web(carter))).at, 0);
+
 // Unclaim
 ok(await call('POST', '/pets/server/unclaim', bot, { uuid }));
 assert.equal((await me()).home, null); assert.equal((await me()).status, 'ok');
