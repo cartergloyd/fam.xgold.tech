@@ -103,6 +103,11 @@ test('the room draws, fits every width in light and dark, and a runaway leaves i
    for(const b of await page.locator('main button:visible').all())assert.ok((await b.boundingBox()).height>=43.5,'tap target');
    await shot(page,`${species}-${width}-${scheme}`);assert.deepEqual(errors,[]);await context.close();
   }
+  {
+   const {page,errors}=await open(browser,origin,happy);await page.locator('#stats .meter').first().waitFor();await page.waitForTimeout(200);
+   const painted=()=>page.evaluate(()=>{const c=document.getElementById('stage');return c.toDataURL();});
+   const before=await painted();await page.locator('#ceiling').fill('1');await page.waitForTimeout(300);assert.notEqual(await painted(),before,'lowering the ceiling redraws');await shot(page,'ceiling');assert.deepEqual(errors,[]);
+  }
   const {page}=await open(browser,origin,()=>({...happy(),away:{world:'world',x:125,z:-200}}));
   await page.locator('#stage-note',{hasText:'ran away'}).waitFor();assert.equal(await page.locator('#bathe').isDisabled(),true);
  }finally{await done();}

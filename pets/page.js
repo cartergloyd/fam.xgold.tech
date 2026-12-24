@@ -8,7 +8,7 @@
   const calm = matchMedia('(prefers-reduced-motion: reduce)');
   let state = null, busy = false, seenCommand = null, timer = 0, built = '';
   // What is on the canvas: where the pet is, and any activity (bath or walk) taking over.
-  let turns = 0, spot = null, target = null, pause = 0, facing = 0, spots = [], mode = null, progress = 0, hearts = 0, center = null;
+  let ceiling = Number(localStorage.getItem('pets-ceiling')) || 5, turns = 0, spot = null, target = null, pause = 0, facing = 0, spots = [], mode = null, progress = 0, hearts = 0, center = null;
 
   // ---- Talking to the server ------------------------------------------------------------------
   const session = () => { try { return JSON.parse(localStorage.getItem('family-session')); } catch { return null; } };
@@ -241,7 +241,7 @@
     const dt = Math.min(0.1, (time - last) / 1000);
     if (dt < 1 / 40) return;
     last = time;
-    if (state?.status === 'waiting') { window.petDraw.render($('stage'), { room: state.room, turns, pet: null }); return; }
+    if (state?.status === 'waiting') { window.petDraw.render($('stage'), { room: state.room, turns, ceiling, pet: null }); return; }
     if (state?.status !== 'ok' || !spot) return;
     const { pet } = state, size = (pet.adult ? 1.7 : 1.2);
     const extras = [];
@@ -267,11 +267,11 @@
         extras.push([spot.x + Math.cos(a) * r - 0.08, spot.y + 0.05 + (i % 7) * 0.09, spot.z + Math.sin(a) * r - 0.08, 0.16, 0.16, 0.16, '#eaf6ff']);
       }
       extras.push([spot.x - 0.75, spot.y, spot.z + 0.6, 1.5, 0.3, 0.15, '#c8d1da'], [spot.x + 0.6, spot.y, spot.z - 0.75, 0.15, 0.3, 1.5, '#c8d1da']);
-      scene = { room: state.room, turns, pet: { ...pet, scale: size, ...spot, facing }, extras };
+      scene = { room: state.room, turns, ceiling, pet: { ...pet, scale: size, ...spot, facing }, extras };
     } else {
       wander(dt);
       const hop = pet.species === 'rabbit' && target && !calm.matches ? Math.abs(Math.sin(time / 110)) * 0.22 : 0;
-      scene = { room: state.room, turns, pet: state.away ? null : { ...pet, scale: size, ...spot, y: spot.y + hop, facing } };
+      scene = { room: state.room, turns, ceiling, pet: state.away ? null : { ...pet, scale: size, ...spot, y: spot.y + hop, facing } };
     }
     center = window.petDraw.render($('stage'), scene);
     if (hearts > 0 && center && !state.away) {
@@ -309,6 +309,8 @@
 
   // ---- Wiring ---------------------------------------------------------------------------------
   $('signin').addEventListener('click', () => window.familyAccount.show());
+  $('ceiling').value = ceiling;
+  $('ceiling').addEventListener('input', e => { ceiling = Number(e.target.value); localStorage.setItem('pets-ceiling', ceiling); });
   $('turn').addEventListener('click', () => { turns = (turns + 1) % 4; });
   $('bathe').addEventListener('click', () => {
     if (state.pet.stats.hygiene >= 90) return say(`${state.pet.name} is already clean.`, true);

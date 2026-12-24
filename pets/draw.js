@@ -152,7 +152,8 @@
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
     ctx.clearRect(0, 0, width, height);
     const turns = scene.turns || 0, mid = SIZE / 2;
-    const list = blocks(scene.room);
+    // The viewer can lower the ceiling to see into a tall or roofed space.
+    const list = blocks(scene.room).filter(b => b.y <= (scene.ceiling ?? LAYERS));
     const top = Math.max(2, ...list.map(b => b.y + 1));
     const scale = Math.min(width / (SIZE * 2 + 1), height / (SIZE + top + 1));
     const ox = width / 2, oy = (height - (SIZE + top) * scale) / 2 + top * scale;

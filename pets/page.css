@@ -15,6 +15,8 @@ h2 { margin: 0 0 var(--space-4); font-size: var(--fs-card); line-height: var(--l
 .center { text-align: center; }
 .card ol { margin: 0; padding-left: var(--space-5); }
 .card li { margin-bottom: var(--space-3); }
+.ceiling { display: flex; align-items: center; justify-content: center; gap: var(--space-3); margin-top: var(--space-3); }
+.ceiling input { width: min(240px, 60%); min-height: var(--tap-target); padding: 0; border: 0; background: transparent; accent-color: var(--accent); }
 input { font: inherit; color: var(--text); background: var(--bg-elevated); border: 1px solid var(--hairline); border-radius: var(--radius-card-sm); padding: var(--space-3) var(--space-4); min-height: var(--tap-target); min-width: 0; }
 label { font-size: var(--fs-small); color: var(--text-secondary); }
 
