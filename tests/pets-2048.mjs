@@ -38,10 +38,10 @@ test('account save loads, keys and swipes craft, and the result is saved',async(
   await page.getByText('Saved to your account.').waitFor();
   assert.deepEqual(await names(page),['Stick','Stick']);assert.equal(await page.locator('#best').textContent(),'500');
   await page.keyboard.press('ArrowLeft');
-  await page.locator('.tile small',{hasText:'Planks'}).waitFor();assert.equal(await page.locator('#score').textContent(),'4');
+  await page.locator('.tile small',{hasText:'Planks'}).first().waitFor();assert.equal(await page.locator('#score').textContent(),'4');
   await page.waitForFunction(()=>document.getElementById('save').textContent==='Saved to your account.');
   assert.equal(posts.at(-1).state.score,4);assert.ok(posts.at(-1).at>1000);assert.ok(clean2048(posts.at(-1).state));
-  await page.reload();await page.locator('.tile small',{hasText:'Planks'}).waitFor();
+  await page.reload();await page.locator('.tile small',{hasText:'Planks'}).first().waitFor();
   await shot(page,'2048-desktop');assert.deepEqual(errors,[]);await context.close();
 
   // Win, keep going, then a dead board; swipe on a phone in dark mode.
@@ -62,6 +62,24 @@ test('account save loads, keys and swipes craft, and the result is saved',async(
   await w.page.locator('#over-title',{hasText:'No moves left.'}).waitFor();
   assert.ok(await w.page.locator('.tile').evaluateAll(t=>t.every(n=>n.scrollWidth<=n.clientWidth&&n.scrollHeight<=n.clientHeight)));
   await w.page.evaluate(()=>document.getElementById('over').hidden=true);await shot(w.page,'2048-all');await w.context.close();
+ }finally{await browser.close();s.close();}
+});
+test('the classic skin drops the items, keeps the same board, and is remembered',async()=>{
+ const s=await server(),browser=await chromium.launch(),origin=`http://127.0.0.1:${s.address().port}`;
+ try{
+  const all=board((x,y)=>2**Math.min(17,x+y*4+2));
+  for(const width of [375,1440]){
+   const {page,errors,context}=await open(browser,origin,{remote:{best:0,state:all,at:5},width});
+   await page.getByText('Saved to your account.').waitFor();
+   await page.getByRole('button',{name:'Classic'}).click();
+   await page.locator('.board.classic .tile b',{hasText:'65536'}).waitFor();
+   assert.equal(await page.locator('.tile svg').count(),0);assert.equal(await page.locator('#ladder').isVisible(),false);assert.equal(await page.title(),'2048');
+   assert.ok(await page.locator('.tile').evaluateAll(t=>t.every(n=>n.scrollWidth<=n.clientWidth&&n.scrollHeight<=n.clientHeight)));
+   await shot(page,'2048-classic-'+width);
+   await page.reload();await page.locator('.board.classic .tile').first().waitFor();
+   await page.getByRole('button',{name:'Minecraft'}).click();await page.locator('.tile svg').first().waitFor();
+   assert.equal(await page.locator('#ladder').isVisible(),true);assert.deepEqual(errors,[]);await context.close();
+  }
  }finally{await browser.close();s.close();}
 });
 test('signed out, or against a server without saves, the game still plays and stays on the device',async()=>{

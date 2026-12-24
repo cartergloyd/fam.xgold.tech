@@ -22,6 +22,11 @@
     ['Netherite', '#d9d0d3', 'a#4d3f45 b#7a666e c#2a2025', '......../......../..bbbbbb/.bbbbbbc/aaaaaacc/aaaaaac./cccccc../........'],
     ['Nether Star', '#e7dcfa', 'a#d8d2f0 b#ffffff c#8f7fd0', '...cc.../...aa.../..abba../caabbaac/caabbaac/..abba../...aa.../...cc...'],
   ];
+  // The original game's colours, 2 to 2048, then everything above.
+  const CLASSIC = ['#eee4da', '#ede0c8', '#f2b179', '#f59563', '#f67c5f', '#f65e3b', '#edcf72', '#edcc61', '#edc850', '#edc53f', '#edc22e', '#3c3a32'];
+  const SKIN = 'craft2048:skin'; // a choice for this device
+  let classic = false;
+  try { classic = localStorage.getItem(SKIN) === 'classic'; } catch { /* private browsing: Minecraft it is */ }
   const item = value => ITEMS[Math.min(ITEMS.length, Math.log2(value)) - 1];
   function sprite([, , colours, rows]) {
     const paint = Object.fromEntries(colours.split(' ').map(c => [c[0], c.slice(1)]));
@@ -111,21 +116,28 @@
         const info = item(tile.value), n = node('div', undefined, 'tile ' + cls), from = tile.previousPosition || tile;
         const place = p => { n.style.setProperty('--x', p.x); n.style.setProperty('--y', p.y); };
         place(from);
-        n.style.setProperty('--tint', info[1]);
-        n.append(sprite(info), node('b', tile.value), node('small', info[0]));
+        if (classic) {
+          n.style.setProperty('--tint', CLASSIC[Math.min(CLASSIC.length, Math.log2(tile.value)) - 1]);
+          if (tile.value > 4) n.classList.add('bright');
+          if (tile.value > 1000) n.classList.add('long');
+          n.append(node('b', tile.value));
+        } else {
+          n.style.setProperty('--tint', info[1]);
+          n.append(sprite(info), node('b', tile.value), node('small', info[0]));
+        }
         if (tile.mergedFrom) tile.mergedFrom.forEach(m => add(m, ''));
         tiles.push(n);
         if (tile.previousPosition) requestAnimationFrame(() => requestAnimationFrame(() => place(tile)));
       };
       grid.cells.forEach(column => column.forEach(t => t && add(t, t.mergedFrom ? 'merged' : t.previousPosition ? '' : 'new')));
-      for (let y = 0; y < 4; y++) labels.push(grid.cells.map(column => column[y] ? item(column[y].value)[0] : 'empty').join(', '));
+      for (let y = 0; y < 4; y++) labels.push(grid.cells.map(column => column[y] ? (classic ? column[y].value : item(column[y].value)[0]) : 'empty').join(', '));
       board.querySelectorAll('.tile').forEach(n => n.remove());
       board.append(...tiles);
       $('score').textContent = meta.score;
       $('best').textContent = meta.bestScore;
       $('said').textContent = `Score ${meta.score}. Rows: ${labels.join('; ')}.`;
       $('over').hidden = !meta.terminated;
-      $('over-title').textContent = meta.over ? 'No moves left.' : 'Diamond.';
+      $('over-title').textContent = meta.over ? 'No moves left.' : classic ? 'You win.' : 'Diamond.';
       $('keep').hidden = meta.over;
     }
     continueGame() { $('over').hidden = true; }
@@ -158,6 +170,25 @@
     li.append(sprite(info), node('small', info[0]), node('small', 2 ** (i + 1)));
     return li;
   }));
+
+  // Words and colours for the chosen skin. The board is the same game either way.
+  function dress() {
+    $('title').textContent = classic ? '2048.' : 'Craft 2048.';
+    document.title = classic ? '2048' : 'Craft 2048';
+    $('lead').textContent = classic ? 'Join the numbers to reach 2048.' : 'Match two items to craft the next one.';
+    board.classList.toggle('classic', classic);
+    $('ladder').hidden = classic;
+    for (const b of $('skin').querySelectorAll('button')) b.setAttribute('aria-pressed', String((b.value === 'classic') === classic));
+  }
+  $('skin').addEventListener('click', e => {
+    const value = e.target.closest('button')?.value;
+    if (!value) return;
+    classic = value === 'classic';
+    try { localStorage.setItem(SKIN, value); } catch { /* lasts until the page closes */ }
+    dress();
+    manager?.actuate();
+  });
+  dress();
 
   const KEYS = { ArrowUp: 0, ArrowRight: 1, ArrowDown: 2, ArrowLeft: 3, w: 0, d: 1, s: 2, a: 3, k: 0, l: 1, j: 2, h: 3 };
   addEventListener('keydown', e => {

@@ -4,13 +4,14 @@
 <title>Craft 2048</title>
 <meta name="description" content="2048, played with Minecraft items.">
 <meta name="robots" content="noindex">
-<link rel="stylesheet" href="/tokens.css"><link rel="stylesheet" href="/ribbon.css?v=6"><link rel="stylesheet" href="/family-account.css?v=3"><link rel="stylesheet" href="/pets/2048/page.css?v=1">
+<link rel="stylesheet" href="/tokens.css"><link rel="stylesheet" href="/ribbon.css?v=6"><link rel="stylesheet" href="/family-account.css?v=3"><link rel="stylesheet" href="/pets/2048/page.css?v=2">
 <script src="/family-directory.js?v=3"></script><script src="/profile-match.js?v=1"></script><script src="/family-account.js?v=3"></script><script src="/ribbon.js?v=7" defer></script>
-<script src="/pets/2048/engine/tile.js" defer></script><script src="/pets/2048/engine/grid.js" defer></script><script src="/pets/2048/engine/game_manager.js" defer></script><script src="/pets/2048/game.js?v=1" defer></script>
+<script src="/pets/2048/engine/tile.js" defer></script><script src="/pets/2048/engine/grid.js" defer></script><script src="/pets/2048/engine/game_manager.js" defer></script><script src="/pets/2048/game.js?v=2" defer></script>
 </head><body>
 <family-ribbon></family-ribbon>
 <main>
-<header><h1>Craft 2048.</h1><p class="lead">Match two items to craft the next one.</p></header>
+<header><h1 id="title">Craft 2048.</h1><p id="lead" class="lead">Match two items to craft the next one.</p></header>
+<div id="skin" class="skin" role="group" aria-label="Tile style"><button type="button" value="craft" aria-pressed="true">Minecraft</button><button type="button" value="classic" aria-pressed="false">Classic</button></div>
 <div class="bar">
 <p>Score <strong id="score">0</strong></p>
 <p>Best <strong id="best">0</strong></p>
