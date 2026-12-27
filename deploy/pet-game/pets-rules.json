@@ -174,21 +174,31 @@
     "collar": {
       "label": "Red collar",
       "kind": "accessory",
+      "slot": "neck",
+      "look": "collar",
       "price": 80,
       "material": "red_dye"
     },
     "bow": {
       "label": "Blue bow",
       "kind": "accessory",
+      "slot": "head",
+      "look": "bow",
       "price": 80,
       "material": "blue_dye"
     },
     "hat": {
       "label": "Party hat",
       "kind": "accessory",
+      "slot": "head",
+      "look": "hat",
       "price": 120,
       "material": "yellow_dye"
     },
+    "saddle": { "label": "Show saddle", "kind": "accessory", "slot": "back", "look": "saddle", "price": 120, "material": "saddle" },
+    "cap": { "label": "Leather cap", "kind": "accessory", "slot": "head", "look": "leather_helmet", "price": 80, "material": "leather_helmet" },
+    "tunic": { "label": "Leather tunic", "kind": "accessory", "slot": "body", "look": "leather_chestplate", "price": 120, "material": "leather_chestplate" },
+    "boots": { "label": "Leather booties", "kind": "accessory", "slot": "feet", "look": "leather_boots", "price": 80, "material": "leather_boots" },
     "bed": {
       "label": "Pet bed",
       "kind": "furniture",

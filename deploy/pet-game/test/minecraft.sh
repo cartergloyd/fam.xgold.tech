@@ -180,5 +180,23 @@ cmd kill @e[type=minecraft:zombie]
 queue deliver '{"item":"food:carrot","material":"carrot","label":"Carrot","price":9,"plain":true}'
 until_sql "bought food is ordinary food" "SELECT status FROM family_pet_commands WHERE args->>'item'='food:carrot'" "done"
 until_log "...with no name or tag on it" 'execute if items block 0 -61 0 container.* minecraft:carrot[!custom_name,!custom_data]' 'Test passed'
+# Gear: a horse draws its own armor and saddle, anything else is carried beside the animal.
+dressed() { echo "UPDATE family_pets SET outfit='$1'::jsonb, barrel='$2'::jsonb;" | sql; sleep 5; }
+echo "UPDATE family_pets SET species=NULL, name=NULL, variant=NULL, behavior=NULL;" | sql
+cmd kill @e[type=minecraft:rabbit]
+cmd kill @e[type=minecraft:wolf]
+sleep 5
+cmd summon minecraft:horse 1 -59 1 '{CustomName:"Kind"}'
+until_sql "a horse can be the pet" "SELECT species FROM family_pets" "horse"
+dressed '{"body":"diamond_horse_armor","back":"saddle","head":"diamond_helmet"}' '[{"id":"diamond_horse_armor","count":1},{"id":"saddle","count":1},{"id":"diamond_helmet","count":1}]'
+until_log "the horse wears its armor" 'execute if entity @e[type=minecraft:horse,nbt={equipment:{body:{id:"minecraft:diamond_horse_armor"}}}]' 'Test passed'
+until_log "...and its saddle" 'execute if entity @e[type=minecraft:horse,nbt={equipment:{saddle:{id:"minecraft:saddle"}}}]' 'Test passed'
+until_log "the helmet is carried beside it" 'execute if entity @e[type=minecraft:item_display]' 'Test passed\. Count: 1$'
+cmd kill @e[type=minecraft:item]
+cmd "kill @e[type=minecraft:horse]"
+until_log "a killed pet drops none of it" 'execute unless entity @e[type=minecraft:item]' 'Test passed'
+sleep 6
+dressed '{}' '[]'
+until_log "taking it off removes the display" 'execute unless entity @e[type=minecraft:item_display]' 'Test passed'
 echo "failures: $fails"
 exit $((fails > 0))

@@ -5,22 +5,14 @@
   const $ = id => document.getElementById(id);
   const node = (tag, text, cls) => { const n = document.createElement(tag); if (text !== undefined) n.textContent = text; if (cls) n.className = cls; return n; };
 
-  // ---- The items: our own 8x8 pixel art. Each letter is a colour in the string beside it. -------
+  // ---- The items: Faithful 64x textures (assets/faithful) -------------------------------------
   const ITEMS = [
-    // name, tile tint, colours, rows
-    ['Stick', '#efe6d8', 'a#8a6234 b#5f421f', '......ab/.....ab./....ab../...ab.../..ab..../.ab...../ab....../b.......'],
-    ['Planks', '#ecd9b4', 'a#b8945f b#8a6a3c', 'aaaaaaaa/aaabaaaa/bbbbbbbb/aaaaaaba/bbbbbbbb/abaaaaaa/bbbbbbbb/aaaabaaa'],
-    ['Wood Log', '#e2cdb0', 'a#6b4b2a b#b8945f c#8a6a3c', 'aaaaaaaa/abbbbbba/abccccba/abcbbcba/abcbbcba/abccccba/abbbbbba/aaaaaaaa'],
-    ['Cobblestone', '#dcdcdc', 'a#8d8d8d b#666666 c#b4b4b4', 'ccabaaca/caabcaab/bbbbaabb/acabbbca/aaacbcaa/bbaabaab/cabbbbbc/aabcaabc'],
-    ['Coal', '#cfcfd2', 'a#2b2b2e b#55555c', '......../..aab.../.abaaaa./aaaaabaa/abaaaaaa/.aaabaa./..aaaa../........'],
-    ['Copper', '#f6d3c0', 'a#d9764f b#f2a47e c#9c4a2c', '......../......../..bbbbbb/.bbbbbbc/aaaaaacc/aaaaaac./cccccc../........'],
-    ['Iron', '#e9ebee', 'a#c9ced4 b#f4f6f8 c#858c95', '......../......../..bbbbbb/.bbbbbbc/aaaaaacc/aaaaaac./cccccc../........'],
-    ['Gold', '#fbeeb0', 'a#f2c230 b#ffe680 c#b07d0c', '......../......../..bbbbbb/.bbbbbbc/aaaaaacc/aaaaaac./cccccc../........'],
-    ['Redstone', '#f8cccc', 'a#d01f1f b#ff5a4f c#7d0d0d', '......../...b..../.a.aa.b./..abaa../.aaacaa./aabaaaca/.caaacc./..cccc..'],
-    ['Emerald', '#cdf0d6', 'a#1faa4a b#7df09f c#0d6b2c', '...aa.../..abba../.abaaac./.abaaac./.aaaaac./.aaaacc./..cccc../...cc...'],
-    ['Diamond', '#cdf1f2', 'a#3fd0cd b#c2fbf6 c#1d8a92', '......../.cccccc./cbbaaaac/cbaaaaac/.caaaac./..caac../...cc.../........'],
-    ['Netherite', '#d9d0d3', 'a#4d3f45 b#7a666e c#2a2025', '......../......../..bbbbbb/.bbbbbbc/aaaaaacc/aaaaaac./cccccc../........'],
-    ['Nether Star', '#e7dcfa', 'a#d8d2f0 b#ffffff c#8f7fd0', '...cc.../...aa.../..abba../caabbaac/caabbaac/..abba../...aa.../...cc...'],
+    // name, tile tint, texture
+    ['Stick', '#efe6d8', 'item/stick'], ['Planks', '#ecd9b4', 'block/oak_planks'], ['Wood Log', '#e2cdb0', 'block/oak_log'],
+    ['Cobblestone', '#dcdcdc', 'block/cobblestone'], ['Coal', '#cfcfd2', 'item/coal'], ['Copper', '#f6d3c0', 'item/copper_ingot'],
+    ['Iron', '#e9ebee', 'item/iron_ingot'], ['Gold', '#fbeeb0', 'item/gold_ingot'], ['Redstone', '#f8cccc', 'item/redstone'],
+    ['Emerald', '#cdf0d6', 'item/emerald'], ['Diamond', '#cdf1f2', 'item/diamond'], ['Netherite', '#d9d0d3', 'item/netherite_ingot'],
+    ['Nether Star', '#e7dcfa', 'item/nether_star'],
   ];
   // The original game's colours, 2 to 2048, then everything above.
   const CLASSIC = ['#eee4da', '#ede0c8', '#f2b179', '#f59563', '#f67c5f', '#f65e3b', '#edcf72', '#edcc61', '#edc850', '#edc53f', '#edc22e', '#3c3a32'];
@@ -28,17 +20,12 @@
   let classic = false;
   try { classic = localStorage.getItem(SKIN) === 'classic'; } catch { /* private browsing: Minecraft it is */ }
   const item = value => ITEMS[Math.min(ITEMS.length, Math.log2(value)) - 1];
-  function sprite([, , colours, rows]) {
-    const paint = Object.fromEntries(colours.split(' ').map(c => [c[0], c.slice(1)]));
-    const ns = 'http://www.w3.org/2000/svg', svg = document.createElementNS(ns, 'svg');
-    for (const [k, v] of Object.entries({ viewBox: '0 0 8 8', 'shape-rendering': 'crispEdges', 'aria-hidden': 'true' })) svg.setAttribute(k, v);
-    rows.split('/').forEach((row, y) => [...row].forEach((c, x) => {
-      if (!paint[c]) return;
-      const r = document.createElementNS(ns, 'rect');
-      for (const [k, v] of Object.entries({ x, y, width: 1.02, height: 1.02, fill: paint[c] })) r.setAttribute(k, v);
-      svg.append(r);
-    }));
-    return svg;
+  function sprite([, , texture]) {
+    const img = node('img');
+    img.src = `/assets/faithful/${texture}.png`;
+    img.alt = '';
+    img.draggable = false;
+    return img;
   }
 
   // ---- Saving: this device always, and the account when signed in ------------------------------
@@ -120,8 +107,10 @@
   const later = () => { clearTimeout(timer); if (owner) { note('Saving…'); timer = setTimeout(sync, 800); } };
 
   async function start() {
-    ready = false;
     try { await window.familyAccount.ready; } catch { /* the sign-in dialog reports this itself */ }
+    // The account script can announce the same person again; reloading then would replace a finished game.
+    if (manager && who() === owner) return;
+    ready = false;
     owner = who();
     save = read();
     $('signin').hidden = !!owner;

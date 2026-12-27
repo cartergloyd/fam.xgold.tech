@@ -69,7 +69,8 @@
     state = null; built = '';
     $('title').textContent = 'Family Pets';
     $('lead').textContent = 'A pet that lives in your Minecraft world.';
-    $('game').hidden = $('setup').hidden = $('runaway').hidden = true;
+    $('game').hidden = $('setup').hidden = $('runaway').hidden = $('side').hidden = $('menu').hidden = $('purse').hidden = true;
+    document.querySelector('.shell').classList.add('alone');
     $('gate-card').hidden = false;
     $('gate-title').textContent = title;
     $('gate-text').textContent = text;
@@ -84,12 +85,17 @@
     if (next.status === 'closed') return gate('Coming soon.', 'Family Pets is being playtested.');
     if (next.status === 'unlinked') return gate('Link Minecraft first.', 'Add your Java or Bedrock account on the Minecraft page, under Join.', 'link');
     $('gate-card').hidden = true;
-    $('setup').hidden = next.status !== 'new';
     $('game').hidden = next.status === 'new';
     $('care').hidden = next.status !== 'ok';
+    $('menu').hidden = next.status === 'new';
+    $('side').hidden = next.status !== 'ok' || !!next.away;
+    $('purse').hidden = next.status !== 'ok';
+    if (next.status === 'ok') $('purse').textContent = `${next.coins} coins`;
+    document.querySelector('.shell').classList.toggle('alone', $('side').hidden);
+    route();
     const gone = next.status === 'ok' && !!next.away;
     $('runaway').hidden = !gone;
-    if (gone) { $('game').hidden = true; return runaway(next); }
+    if (gone) { $('game').hidden = $('menu').hidden = $('setup').hidden = true; return runaway(next); }
     if (next.status === 'new') return setup(next);
     if (next.status === 'waiting') return waiting(next);
     const { pet } = next;
@@ -102,7 +108,9 @@
       : `Your ${pet.personality} ${kind}. ${mood(pet)}`;
     $('doing').textContent = pet.doing ? `${pet.name} ${pet.doing.line}.` : '';
     $('pet').hidden = pet.friendship === undefined;
-    // Tabs that need what only a newer server sends.
+    $('side-name').textContent = pet.name;
+    $('side-kind').textContent = `${next.rules.species[pet.species].label} · ${mood(pet)} · ${pet.careDays ?? 0} days cared for`;
+    // Pages that need what only a newer server sends.
     for (const name of ['tricks', 'memories']) $('tab-' + name).hidden = !pet.tricks;
     if (pet.tricks) { tricks(pet); memories(pet); }
     $('habitat').textContent = pet.habitat ? `${next.rules.species[pet.species].label}s like ${pet.habitat}.` : '';
@@ -110,8 +118,9 @@
     stats(pet);
     notes(next);
     // Rebuild the lists only when what they show changes, so focus stays put between refreshes.
-    const key = JSON.stringify([next.barrel, next.coins, next.command?.status, pet.accessory, next.serverOnline, next.away, !!next.home]);
-    if (key !== built) { built = key; inventory(next); shop(next); }
+    const key = JSON.stringify([next.barrel, next.coins, next.command?.status, pet.outfit, pet.wardrobe, next.serverOnline, next.away, !!next.home]);
+    if (key !== built) { built = key; inventory(next); shop(next); closet(next); }
+    pictures();
     spots = window.petDraw.walkable(next.room);
     if (!spot || !spots.some(s => s.x + 0.5 === spot.x && s.z + 0.5 === spot.z) && !target) place();
     const command = next.command;
@@ -121,6 +130,49 @@
     }
     for (const id of ['walk', 'pet']) $(id).disabled = !!next.away || !!mode;
   }
+
+  // ---- Pages, like a classic pet site: one at a time, picked from the menu ----------------------
+  const PAGES = ['room', 'closet', 'shop-page', 'games', 'training', 'explore', 'diary', 'help'];
+  function page() {
+    const wanted = location.hash.slice(1);
+    return state?.status === 'ok' && PAGES.includes(wanted) ? wanted : state?.status === 'waiting' && wanted === 'help' ? 'help' : 'room';
+  }
+  function route() {
+    const open = page();
+    for (const name of PAGES.filter(n => n !== 'help')) $('page-' + name).hidden = name !== open;
+    $('setup').hidden = state?.status !== 'new' && open !== 'help';
+    for (const link of $('menu').children) link.toggleAttribute('aria-current', false);
+    const current = $('menu').querySelector(`[href="#${open}"]`);
+    current?.setAttribute('aria-current', 'page');
+  }
+  // The pet's own picture, beside every page and in the closet.
+  function pictures() {
+    if (state?.status !== 'ok') return;
+    window.petDraw.portrait($('portrait'), state.pet);
+    window.petDraw.portrait($('mannequin'), state.pet);
+  }
+
+  const SLOT_NAMES = { head: 'Head', neck: 'Neck', body: 'Body', legs: 'Legs', feet: 'Feet', back: 'Back', held: 'Holding' };
+  const named = id => id.startsWith('shop:') ? state.rules.shop[id.slice(5)]?.label || words(id) : words(id);
+  function closet(next) {
+    const { pet, wearables = {} } = next, focused = document.activeElement?.dataset?.slot;
+    if (!pet.wearing) return $('closet').replaceChildren(node('p', 'Dressing up is on its way.', 'fine'));
+    $('closet').replaceChildren(...Object.entries(SLOT_NAMES).map(([slot, label]) => {
+      const wrap = node('label', label), select = node('select');
+      select.dataset.slot = slot;
+      select.append(new Option('Nothing', ''), ...Object.entries(wearables).filter(([, slots]) => slots.includes(slot)).map(([id]) => new Option(named(id), id)));
+      select.value = pet.wearing[slot] || '';
+      select.addEventListener('change', () => act('/pets/wear', { slot, item: select.value || null }));
+      wrap.append(select);
+      return wrap;
+    }));
+    if (focused) $('closet').querySelector(`[data-slot="${focused}"]`)?.focus();
+  }
+  // Puts something on, or takes it off if it is already there.
+  const toggleWear = id => {
+    const slot = state.wearables[id][0];
+    return act('/pets/wear', { slot, item: state.pet.wearing[slot] === id ? null : id });
+  };
 
   // Shown instead of the game until the pet is lured home.
   function runaway(next) {
@@ -236,9 +288,10 @@
     if (id === 'water') return 'water';
     if (id === 'brush' || id === 'shop:brush') return 'brush';
     if (id === 'shop:treat' || state.rules.species[state.pet.species].foods.includes(id)) return 'food';
+    if (state.wearables?.[id] && state.wearables[id][0] !== 'held') return 'accessory';
     return id.startsWith('shop:') ? state.rules.shop[id.slice(5)]?.kind || 'other' : 'other';
   }
-  const look = id => id.startsWith('shop:') && id !== 'shop:treat' ? id.slice(5) : id.includes('carrot') ? 'carrot' : id;
+  const look = id => id.startsWith('shop:') ? state.rules.shop[id.slice(5)]?.material || id.slice(5) : id;
 
   function owned(next) {
     const items = next.barrel.map(i => ({ ...i }));
@@ -303,7 +356,7 @@
     if (kind === 'food') return act('/pets/feed', { food: id }, () => say('Fetching it from the barrel…'));
     if (kind === 'water') return care('water');
     if (kind === 'toy') return care('play');
-    if (kind === 'accessory') return act('/pets/wear', { item: state.pet.accessory === id.slice(5) ? null : id.slice(5) });
+    if (kind === 'accessory') return toggleWear(id);
     if (kind === 'brush') return scrub(25);
     if (kind === 'furniture' && cell) return act('/pets/place', { item: id.slice(5), x: cell.x, z: cell.z }, () => say('Carrying it in…'));
   }
@@ -361,15 +414,17 @@
     $('earn').textContent = `Earn ${rules.dailyCoins} a day for looking after ${pet.name}. A diamond is worth ${rules.coinsPerDiamond}.`;
     $('trade').querySelector('button').disabled = waiting || !next.serverOnline || !next.home;
     $('shop').replaceChildren(...Object.entries(rules.shop).map(([id, item]) => {
-      const owned = barrel.some(i => i.id === (id.startsWith('food:') ? id.slice(5) : 'shop:' + id)), wearable = item.kind === 'accessory' && owned;
+      const wear = item.kind === 'accessory', mine = 'shop:' + id;
+      const owned = barrel.some(i => i.id === (id.startsWith('food:') ? id.slice(5) : mine)) || (wear && pet.wardrobe?.includes(id));
+      const on = wear && Object.values(pet.wearing || {}).includes(mine);
       const card = node('button', undefined, 'item');
       card.type = 'button';
-      card.append(window.petDraw.icon(id.startsWith('food:') ? (id.includes('carrot') ? 'carrot' : 'food') : id === 'treat' ? 'food' : id), node('small', item.kind, 'eyebrow'), node('strong', item.label));
-      card.append(node('small', wearable ? (pet.accessory === id ? 'Wearing. Tap to take off.' : 'Tap to wear.') : `${item.price} coins${owned ? ' · in the barrel' : ''}`));
-      if (wearable) card.addEventListener('click', () => act('/pets/wear', { item: pet.accessory === id ? null : id }));
+      card.append(window.petDraw.icon(item.material), node('small', wear ? 'look' : item.kind, 'eyebrow'), node('strong', item.label));
+      card.append(node('small', wear && owned ? (on ? 'Wearing. Tap to take off.' : 'In your closet. Tap to wear.') : `${item.price} coins${owned ? ' · in the barrel' : ''}`));
+      if (wear && owned) card.addEventListener('click', () => toggleWear(mine));
       else {
-        card.disabled = waiting || !next.serverOnline || !next.home || coins < item.price;
-        card.addEventListener('click', () => act('/pets/buy', { item: id }, () => say('On its way to the barrel…')));
+        card.disabled = coins < item.price || (!wear && (waiting || !next.serverOnline || !next.home));
+        card.addEventListener('click', () => act('/pets/buy', { item: id }, () => say(wear ? 'It’s in your closet.' : 'On its way to the barrel…')));
       }
       return card;
     }));
@@ -460,7 +515,7 @@
     if (doing.fx === 'dig' && still) {
       for (let i = 0; i < 6; i++) {
         const t = (time / 500 + i / 6) % 1, a = i * 1.7;
-        extras.push([spot.x + Math.cos(a) * t * 0.9, spot.y + Math.sin(t * Math.PI) * 0.6, spot.z + Math.sin(a) * t * 0.9, 0.12, 0.12, 0.12, '#8a6a45']);
+        extras.push([spot.x + Math.cos(a) * t * 0.9, spot.y + Math.sin(t * Math.PI) * 0.6, spot.z + Math.sin(a) * t * 0.9, 0.12, 0.12, 0.12, 'dirt']);
       }
     }
     return look;
@@ -512,12 +567,12 @@
       const offset = calm.matches ? 0 : progress * 30;
       // A lane of path through grass, scrolling past, with a few trees.
       const cells = [];
-      for (let z = 0; z < 9; z++) for (let x = 0; x < 9; x++) cells.push(x >= 3 && x <= 5 ? 1 : (Math.floor(z + offset) + x) % 2 ? 2 : 3);
+      for (let z = 0; z < 9; z++) for (let x = 0; x < 9; x++) cells.push(x >= 3 && x <= 5 ? 1 : 2);
       for (let y = 1; y < 7; y++) for (let z = 0; z < 9; z++) for (let x = 0; x < 9; x++) {
         const tree = (x === 1 || x === 7) && (Math.floor(z + offset) + x) % 5 === 0;
         cells.push(tree && y <= 2 ? 4 : tree && y === 3 ? 5 : 0);
       }
-      const room = { cells, palette: [{ c: '#b9975b', h: 1 }, { c: '#6fae4a', h: 1 }, { c: '#66a343', h: 1 }, { c: '#7a5a35', h: 1, s: 1 }, { c: '#3f7f34', h: 1 }] };
+      const room = { cells, palette: [{ n: 'dirt_path', c: '#b9975b', h: 1 }, { n: 'grass_block', c: '#6fae4a', h: 1 }, { n: 'grass_block', c: '#6fae4a', h: 1 }, { n: 'oak_log', c: '#7a5a35', h: 1, s: 1 }, { n: 'oak_leaves', c: '#3f7f34', h: 1 }] };
       const hop = calm.matches ? 0 : Math.abs(Math.sin(time / 140)) * 0.18;
       scene = { room, turns: 0, pet: { ...pet, scale: size, x: 4.5, z: 5, y: 1 + hop, facing: 0, anim: { name: 'walk', t: calm.matches ? 0 : time / 1000 } } };
       if (progress >= 1) endMode(`${pet.name} had a great walk.`);
@@ -532,9 +587,9 @@
       if (suds) {
         for (let i = 0; i < Math.floor(suds / 4); i++) {
           const a = i * 2.4, r = 0.25 + (i % 5) * 0.11;
-          extras.push([spot.x + Math.cos(a) * r - 0.08, spot.y + 0.05 + (i % 7) * 0.09, spot.z + Math.sin(a) * r - 0.08, 0.16, 0.16, 0.16, '#eaf6ff']);
+          extras.push([spot.x + Math.cos(a) * r - 0.08, spot.y + 0.05 + (i % 7) * 0.09, spot.z + Math.sin(a) * r - 0.08, 0.16, 0.16, 0.16, 'white_wool']);
         }
-        extras.push([spot.x - 0.75, spot.y, spot.z + 0.6, 1.5, 0.3, 0.15, '#c8d1da'], [spot.x + 0.6, spot.y, spot.z - 0.75, 0.15, 0.3, 1.5, '#c8d1da']);
+        extras.push([spot.x - 0.75, spot.y, spot.z + 0.6, 1.5, 0.3, 0.15, 'iron_block'], [spot.x + 0.6, spot.y, spot.z - 0.75, 0.15, 0.3, 1.5, 'iron_block']);
         target = null; // it stands still for its bath
       }
       const hop = pet.species === 'rabbit' && target && !calm.matches ? Math.abs(Math.sin(time / 110)) * 0.22 : look.hop;
@@ -594,34 +649,20 @@
     const result = await act('/pets/care', { action: 'walk' });
     if (!result) return;
     mode = 'walk'; progress = 0;
+    location.hash = '#room';
     $('walk').disabled = true;
     built = ''; // the inventory rests during a walk
-    $('walk-text').textContent = `Strolling with ${state.pet.name}…` + (result.coins ? ` +${result.coins} coins` : '');
+    $('walk-text').textContent = `Strolling with ${state.pet.name}…`;
+    say(`Strolling with ${state.pet.name}…` + (result.coins ? ` +${result.coins} coins` : ''));
     $('stage').scrollIntoView({ block: 'center', behavior: calm.matches ? 'auto' : 'smooth' });
   });
   $('trade').addEventListener('submit', e => {
     e.preventDefault();
     act('/pets/trade', { diamonds: Number($('diamonds').value) }, () => say('Counting diamonds in the barrel…'));
   });
-  const tabs = [...document.querySelectorAll('[role="tab"]')];
-  const shown = () => tabs.filter(t => !t.hidden);
-  function pick(tab) {
-    for (const t of tabs) {
-      const on = t === tab;
-      t.setAttribute('aria-selected', on);
-      t.tabIndex = on ? 0 : -1;
-      $(t.getAttribute('aria-controls')).hidden = !on;
-    }
-  }
-  tabs.forEach(tab => {
-    tab.addEventListener('click', () => pick(tab));
-    tab.addEventListener('keydown', e => {
-      const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
-      if (!step) return;
-      const open = shown(), next = open[(open.indexOf(tab) + step + open.length) % open.length];
-      pick(next); next.focus();
-    });
-  });
+  addEventListener('hashchange', () => { if (state?.status === 'ok' || state?.status === 'waiting') { route(); pictures(); } });
+  addEventListener('resize', pictures);
+  window.petDraw.onTexture(pictures);
   addEventListener('family-account-change', () => { state = null; built = ''; load(); });
   addEventListener('storage', e => { if (e.key === 'family-session') load(); });
   addEventListener('visibilitychange', () => { if (!document.hidden) load(); });

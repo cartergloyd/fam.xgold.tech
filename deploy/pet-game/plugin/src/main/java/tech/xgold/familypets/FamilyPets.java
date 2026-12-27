@@ -44,6 +44,13 @@ import org.bukkit.event.block.BlockBreakEvent;
 import org.bukkit.event.block.BlockBurnEvent;
 import org.bukkit.event.block.BlockExplodeEvent;
 import org.bukkit.event.block.BlockPlaceEvent;
+import org.bukkit.event.block.BlockShearEntityEvent;
+import org.bukkit.event.block.BlockDispenseArmorEvent;
+import org.bukkit.event.entity.EntityDeathEvent;
+import org.bukkit.entity.ItemDisplay;
+import org.bukkit.util.Transformation;
+import org.joml.AxisAngle4f;
+import org.joml.Vector3f;
 import org.bukkit.event.entity.EntityDamageEvent;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import io.papermc.paper.event.player.AsyncChatEvent;
@@ -123,6 +130,8 @@ public final class FamilyPets extends JavaPlugin implements Listener {
     private Map<String, JsonObject> pets = new HashMap<>();
     private final Map<String, Mob> mobs = new HashMap<>();
     private final Map<String, Boolean> mobAway = new HashMap<>();
+    // What a pet wears that its animal can't: item displays that keep up with it, by pet and slot.
+    private final Map<String, Map<String, ItemDisplay>> worn = new HashMap<>();
     private final Map<String, Long> acting = new HashMap<>(); // which behavior each mob has started
     // Things that happened near a pet space, by pet, until the next poll has passed them on.
     private final Map<String, Long> noisy = new HashMap<>(), busy = new HashMap<>(), frightened = new HashMap<>();
@@ -149,10 +158,13 @@ public final class FamilyPets extends JavaPlugin implements Listener {
         }
         getServer().getPluginManager().registerEvents(this, this);
         getServer().getScheduler().runTaskTimer(this, this::tick, 40L, 40L);
+        getServer().getScheduler().runTaskTimer(this, () -> worn.forEach(this::carry), 42L, 2L);
     }
 
     @Override
     public void onDisable() {
+        worn.values().forEach(slots -> slots.values().forEach(Entity::remove));
+        worn.clear();
         mobs.values().forEach(Entity::remove);
         mobs.clear();
     }
@@ -228,6 +240,8 @@ public final class FamilyPets extends JavaPlugin implements Listener {
         Mob mob = mobs.remove(id);
         acting.remove(id);
         if (mob != null) mob.remove();
+        Map<String, ItemDisplay> extras = worn.remove(id);
+        if (extras != null) extras.values().forEach(Entity::remove);
     }
 
     private Block home(JsonObject pet) {
@@ -292,6 +306,102 @@ public final class FamilyPets extends JavaPlugin implements Listener {
                 || Math.abs(at.getZ() - home.getZ() - 0.5) > RADIUS + 0.6 || at.getY() < home.getY() + FLOOR + 0.5 || at.getY() > home.getY() + CEILING + 2)) {
             mob.teleport(roomSpot(home));
         }
+        dress(id, pet, mob);
+    }
+
+    // ---- What it wears -------------------------------------------------------------------------
+
+    /** The slot the animal draws by itself, or null if the item has to be carried beside it. */
+    private static EquipmentSlot natural(EntityType type, String slot, String item) {
+        if (slot.equals("body") && (type == EntityType.HORSE && item.endsWith("_horse_armor")
+                || type == EntityType.WOLF && item.equals("wolf_armor")
+                || type == EntityType.LLAMA && item.endsWith("_carpet"))) return EquipmentSlot.BODY;
+        if (slot.equals("back") && item.equals("saddle") && (type == EntityType.HORSE || type == EntityType.CAMEL)) return EquipmentSlot.SADDLE;
+        if (slot.equals("held") && type == EntityType.FOX) return EquipmentSlot.HAND;
+        return null;
+    }
+
+    /** The website's own looks have no item, so a plain one stands in. */
+    private static Material wearable(String look) {
+        return switch (look) {
+            case "collar" -> Material.RED_CARPET;
+            case "bow" -> Material.BLUE_WOOL;
+            case "hat" -> Material.YELLOW_WOOL;
+            default -> Material.matchMaterial(look);
+        };
+    }
+
+    /** These are pictures of the items: the real ones stay in the barrel, and a pet never drops anything. */
+    private void dress(String id, JsonObject pet, Mob mob) {
+        JsonObject outfit = pet.has("outfit") && pet.get("outfit").isJsonObject() ? pet.getAsJsonObject("outfit") : new JsonObject();
+        Map<EquipmentSlot, Material> own = new HashMap<>();
+        Map<String, Material> beside = new HashMap<>();
+        for (String slot : outfit.keySet()) {
+            String look = outfit.get(slot).getAsString();
+            Material material = wearable(look);
+            if (material == null || !material.isItem() || material.isAir()) continue;
+            EquipmentSlot natural = natural(mob.getType(), slot, look);
+            if (natural != null) own.put(natural, material);
+            else beside.put(slot, material);
+        }
+        for (EquipmentSlot slot : List.of(EquipmentSlot.BODY, EquipmentSlot.SADDLE, EquipmentSlot.HAND)) {
+            if (!mob.canUseEquipmentSlot(slot)) continue;
+            ItemStack now = mob.getEquipment().getItem(slot);
+            Material wanted = own.getOrDefault(slot, Material.AIR);
+            if (now.getType() != wanted) mob.getEquipment().setItem(slot, wanted == Material.AIR ? null : new ItemStack(wanted), true);
+        }
+        Map<String, ItemDisplay> shown = worn.computeIfAbsent(id, key -> new HashMap<>());
+        shown.entrySet().removeIf(entry -> {
+            boolean keep = beside.containsKey(entry.getKey()) && entry.getValue().isValid();
+            if (!keep) entry.getValue().remove();
+            return !keep;
+        });
+        beside.forEach((slot, material) -> {
+            ItemDisplay display = shown.computeIfAbsent(slot, key -> mob.getWorld().spawn(mob.getLocation(), ItemDisplay.class, made -> {
+                made.setPersistent(false);
+                made.setTeleportDuration(2);
+                made.getPersistentDataContainer().set(petKey, PersistentDataType.STRING, id);
+            }));
+            if (display.getItemStack() == null || display.getItemStack().getType() != material) display.setItemStack(new ItemStack(material));
+            float size = (slot.equals("body") || slot.equals("back") ? 0.55f : 0.35f) * (pet.get("adult").getAsBoolean() ? 1f : 0.7f);
+            display.setTransformation(new Transformation(new Vector3f(), new AxisAngle4f(), new Vector3f(size, size, size), new AxisAngle4f()));
+        });
+    }
+
+    /** Keeps each carried item where its slot is as the animal moves and turns. */
+    private void carry(String id, Map<String, ItemDisplay> shown) {
+        Mob mob = mobs.get(id);
+        if (mob == null || !mob.isValid()) return;
+        double tall = mob.getHeight(), eyes = mob.getEyeHeight(), nose = mob.getWidth() / 2;
+        float yaw = mob.getBodyYaw();
+        double sin = Math.sin(Math.toRadians(yaw)), cos = Math.cos(Math.toRadians(yaw));
+        shown.forEach((slot, display) -> {
+            double ahead = switch (slot) { case "head" -> nose; case "neck" -> nose + 0.05; case "held" -> nose + 0.3; default -> 0; };
+            double up = switch (slot) {
+                case "head" -> eyes + 0.3;
+                case "neck" -> eyes - 0.15;
+                case "held" -> eyes - 0.1;
+                case "body" -> tall * 0.7;
+                case "back" -> tall + 0.1;
+                case "legs" -> tall * 0.35;
+                default -> 0.1;
+            };
+            Location at = mob.getLocation().add(-sin * ahead, up, cos * ahead);
+            at.setYaw(yaw);
+            at.setPitch(0);
+            display.teleport(at);
+        });
+    }
+
+    @EventHandler(ignoreCancelled = true)
+    public void onShear(BlockShearEntityEvent event) { protect(event.getEntity(), event); }
+
+    @EventHandler(ignoreCancelled = true)
+    public void onDispense(BlockDispenseArmorEvent event) { protect(event.getTargetEntity(), event); }
+
+    @EventHandler
+    public void onDeath(EntityDeathEvent event) {
+        if (petId(event.getEntity()) != null) event.getDrops().clear(); // even /kill gets no copies of what it wore
     }
 
     private static boolean canStand(Block feet) {

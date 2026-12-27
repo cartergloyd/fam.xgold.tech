@@ -165,6 +165,33 @@ export function clean2048(state) {
   };
 }
 
+// ---- Wearing things ----
+export const SLOTS = ['head', 'neck', 'body', 'legs', 'feet', 'back', 'held'];
+// Gear has one place it goes. Anything else can be worn on the head or carried.
+export function slotsFor(id) {
+  if (id.startsWith('shop:')) { const slot = RULES.shop[id.slice(5)]?.slot; return slot ? [slot] : ['held', 'head']; }
+  if (/_(helmet|skull|head)$|^carved_pumpkin$/.test(id)) return ['head', 'held'];
+  if (/_(chestplate|horse_armor|carpet)$|^wolf_armor$|^elytra$/.test(id)) return ['body', 'held'];
+  if (/_leggings$/.test(id)) return ['legs', 'held'];
+  if (/_boots$/.test(id)) return ['feet', 'held'];
+  if (/^saddle$|_harness$/.test(id)) return ['back', 'held'];
+  return ['held', 'head'];
+}
+// A real item is worn while it is in the barrel; a bought look is kept for good.
+const have = (pet, id) => id.startsWith('shop:')
+  ? (json(pet.wardrobe) || []).includes(id.slice(5)) || has(json(pet.barrel) || [], id)
+  : has(json(pet.barrel) || [], id);
+/** { wearing: { slot: item id }, outfit: { slot: what it looks like } }, leaving out what is gone. */
+export function dressed(pet) {
+  const wearing = {}, outfit = {};
+  for (const [slot, id] of Object.entries(json(pet.outfit) || {})) {
+    if (!SLOTS.includes(slot) || !have(pet, id)) continue;
+    wearing[slot] = id;
+    outfit[slot] = id.startsWith('shop:') ? RULES.shop[id.slice(5)]?.look || RULES.shop[id.slice(5)]?.material || id.slice(5) : id;
+  }
+  return { wearing, outfit };
+}
+
 export default function petsHub(router, { database }, options) {
   const { sessionUser } = options;
   const secret = options.secret || process.env.SECRET;
@@ -406,7 +433,7 @@ export default function petsHub(router, { database }, options) {
       nature: traits ? { primary: traits.primary, secondary: traits.secondary } : null,
       feeling: traits ? emotion(stats, context(pet), traits, pet.friendship) : null,
       usualFood: food && food[1] >= 3 ? food[0] : null, milestones: memory.milestones.slice(-5),
-      id: pet.id, name: pet.name, species: pet.species, variant: pet.variant, personality: pet.personality, accessory: pet.accessory,
+      id: pet.id, name: pet.name, species: pet.species, variant: pet.variant, personality: pet.personality, ...dressed(pet), wardrobe: json(pet.wardrobe) || [],
       adult: pet.care_days >= RULES.adultAfterCareDays, careDays: pet.care_days,
       stats: Object.fromEntries(Object.entries(stats).map(([k, v]) => [k, Math.round(v)])),
     };
@@ -427,6 +454,8 @@ export default function petsHub(router, { database }, options) {
     return {
       status: 'ok', ...base, rules: { ...base.rules, shop: shopFor(pet.species) }, pet: view(pet), coins: await balance(database, pet),
       ...space(pet),
+      wearables: Object.fromEntries([...(json(pet.barrel) || []).map(i => i.id), ...(json(pet.wardrobe) || []).map(id => 'shop:' + id)]
+        .filter(id => !id.startsWith('shop:') || !['food', 'tool', 'furniture', 'toy'].includes(RULES.shop[id.slice(5)]?.kind)).map(id => [id, slotsFor(id)])),
       // A rough area only: finding the pet is the game.
       away: pet.away_since ? { world: pet.world, x: round(pet.away_x), z: round(pet.away_z) } : null,
       command: command || null,
@@ -554,7 +583,14 @@ export default function petsHub(router, { database }, options) {
     await mine(user, async (trx, pet) => {
       const item = own(shopFor(pet.species), id);
       if (!item) failure(400, 'That is not in the shop.');
+      const wear = item.kind === 'accessory', closet = json(pet.wardrobe) || [];
+      if (wear && closet.includes(id)) failure(409, 'That is already in the closet.');
       if (await balance(trx, pet) < item.price) failure(409, 'Not enough coins.');
+      // A look is only a picture, so it goes straight to the closet, Minecraft server or not.
+      if (wear) {
+        await trx('family_pets').where({ id: pet.id }).update({ wardrobe: JSON.stringify([...closet, id]) });
+        return ledger(trx, pet, -item.price, `bought ${id}`, `buy:${pet.id}:${id}`);
+      }
       const row = await queue(trx, pet, 'deliver', { item: id, material: item.material, label: item.label, price: item.price, plain: !!item.plain });
       await ledger(trx, pet, -item.price, `bought ${id}`, `buy:${row.id}`);
     });
@@ -572,10 +608,18 @@ export default function petsHub(router, { database }, options) {
   }));
 
   router.post('/pets/wear', web(async (req, res, user) => {
-    const id = req.body?.item ?? null;
+    const slot = req.body?.slot, id = req.body?.item ?? null;
+    if (!SLOTS.includes(slot)) failure(400, 'Pick where it goes.');
     await mine(user, async (trx, pet) => {
-      if (id !== null && (own(RULES.shop, id)?.kind !== 'accessory' || !has(json(pet.barrel) || [], 'shop:' + id))) failure(409, 'Keep it in the barrel to wear it.');
-      await trx('family_pets').where({ id: pet.id }).update({ accessory: id });
+      const worn = { ...dressed(pet).wearing };
+      if (id === null) delete worn[slot];
+      else {
+        if (typeof id !== 'string' || !/^(shop:)?[a-z0-9_]{1,64}$/.test(id) || !have(pet, id)) failure(409, 'Keep it in the barrel to wear it.');
+        if (!slotsFor(id).includes(slot)) failure(400, 'That doesn’t go there.');
+        for (const [other, on] of Object.entries(worn)) if (on === id) delete worn[other];
+        worn[slot] = id;
+      }
+      await trx('family_pets').where({ id: pet.id }).update({ outfit: JSON.stringify(worn) });
     });
     res.json({ state: await state(user) });
   }));

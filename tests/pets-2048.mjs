@@ -7,7 +7,7 @@ import {chromium} from 'playwright';
 import {clean2048,replay2048} from '../deploy/pet-game/pets.js';
 // /pets/2048 against a mocked save API. Set PETS_SHOTS to a folder to keep screenshots.
 const root=new URL('../',import.meta.url).pathname;
-async function server(){const s=createServer(async(req,res)=>{try{let p=new URL(req.url,'http://local').pathname;if(p.endsWith('/'))p+='index.html';const f=resolve(root,'.'+p);if(!f.startsWith(root))throw Error();const b=await readFile(f);res.setHeader('Content-Type',f.endsWith('.js')?'text/javascript':f.endsWith('.css')?'text/css':'text/html');res.end(b);}catch{res.writeHead(404);res.end();}});await new Promise(r=>s.listen(0,'127.0.0.1',r));return s;}
+async function server(){const s=createServer(async(req,res)=>{try{let p=new URL(req.url,'http://local').pathname;if(p.endsWith('/'))p+='index.html';const f=resolve(root,'.'+p);if(!f.startsWith(root))throw Error();const b=await readFile(f);res.setHeader('Content-Type',f.endsWith('.js')?'text/javascript':f.endsWith('.css')?'text/css':f.endsWith('.png')?'image/png':'text/html');res.end(b);}catch{res.writeHead(404);res.end();}});await new Promise(r=>s.listen(0,'127.0.0.1',r));return s;}
 const board=(values,extra={})=>({grid:{size:4,cells:[0,1,2,3].map(x=>[0,1,2,3].map(y=>values(x,y)?{position:{x,y},value:values(x,y)}:null))},score:0,over:false,won:false,keepPlaying:false,...extra});
 async function open(browser,origin,{remote,width=1440,scheme='light',signed=true,posts=[],claims=[]}={}){
  const context=await browser.newContext({viewport:{width,height:900},colorScheme:scheme,reducedMotion:'reduce',hasTouch:width<700});
@@ -74,11 +74,11 @@ test('the classic skin drops the items, keeps the same board, and is remembered'
    await page.getByText('Saved to your account.').waitFor();
    await page.getByRole('button',{name:'Classic'}).click();
    await page.locator('.board.classic .tile b',{hasText:'65536'}).waitFor();
-   assert.equal(await page.locator('.tile svg').count(),0);assert.equal(await page.locator('#ladder').isVisible(),false);assert.equal(await page.title(),'2048');
+   assert.equal(await page.locator('.tile img').count(),0);assert.equal(await page.locator('#ladder').isVisible(),false);assert.equal(await page.title(),'2048');
    assert.ok(await page.locator('.tile').evaluateAll(t=>t.every(n=>n.scrollWidth<=n.clientWidth&&n.scrollHeight<=n.clientHeight)));
    await shot(page,'2048-classic-'+width);
    await page.reload();await page.locator('.board.classic .tile').first().waitFor();
-   await page.getByRole('button',{name:'Minecraft'}).click();await page.locator('.tile svg').first().waitFor();
+   await page.getByRole('button',{name:'Minecraft'}).click();await page.locator('.tile img').first().waitFor();
    assert.equal(await page.locator('#ladder').isVisible(),true);assert.deepEqual(errors,[]);await context.close();
   }
  }finally{await browser.close();s.close();}

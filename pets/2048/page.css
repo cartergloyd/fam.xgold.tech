@@ -21,7 +21,7 @@ h2 { margin: 0 0 var(--space-4); font-size: var(--fs-card); }
 .cell, .tile { position: absolute; left: var(--gap); top: var(--gap); width: var(--side); height: var(--side); translate: calc(var(--x) * (100% + var(--gap))) calc(var(--y) * (100% + var(--gap))); border-radius: var(--radius-card-sm); }
 .cell { background: var(--bg-elevated); }
 .tile { display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.15; color: var(--tile-text); background: var(--tint); transition: translate 0.12s var(--ease); --tile-text: #1d1d1f; }
-.tile svg { width: 42%; height: 42%; }
+.tile img { width: 42%; height: 42%; image-rendering: pixelated; pointer-events: none; }
 .tile b { font-size: var(--fs-body); }
 .tile small, .ladder small { font-size: var(--fs-fine); white-space: nowrap; }
 .tile.new { animation: appear 0.3s var(--ease) both; }
@@ -43,6 +43,6 @@ h2 { margin: 0 0 var(--space-4); font-size: var(--fs-card); }
 
 .ladder { display: grid; grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); gap: var(--space-4) var(--space-2); margin: var(--space-8) 0; padding: 0; list-style: none; }
 .ladder li { display: flex; flex-direction: column; align-items: center; gap: var(--space-1); color: var(--text-secondary); }
-.ladder svg { width: 32px; height: 32px; }
+.ladder img { width: 32px; height: 32px; image-rendering: pixelated; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }

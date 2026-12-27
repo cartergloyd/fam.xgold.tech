@@ -84,12 +84,27 @@ assert.equal((await me()).coins, rich - RULES.shop.ball.price, 'held while waiti
 ok(await report(command.id, false, undefined, 'The barrel is full.'));
 assert.equal((await me()).coins, rich, 'refunded');
 await pending();
+// A look is bought once, straight into the closet; real gear is worn while it is in the barrel
 ok(await call('POST', '/pets/buy', web(carter), { item: 'hat' }), 202);
-[command] = await pending();
-ok(await report(command.id, true, [{ id: 'shop:hat', count: 1 }, { id: 'shop:ball', count: 1 }]));
-ok(await call('POST', '/pets/wear', web(carter), { item: 'hat' }));
-assert.equal((await me()).pet.accessory, 'hat');
-no(await call('POST', '/pets/wear', web(carter), { item: 'bow' }), 409);
+assert.deepEqual((await me()).pet.wardrobe, ['hat']);
+assert.equal((await me()).coins, rich - RULES.shop.hat.price);
+no(await call('POST', '/pets/buy', web(carter), { item: 'hat' }), 409, /closet/);
+ok(await call('POST', '/pets/wear', web(carter), { slot: 'head', item: 'shop:hat' }));
+assert.deepEqual((await me()).pet.outfit, { head: 'hat' });
+no(await call('POST', '/pets/wear', web(carter), { slot: 'head', item: 'shop:bow' }), 409);
+no(await call('POST', '/pets/wear', web(carter), { slot: 'feet', item: 'shop:hat' }), 400);
+no(await call('POST', '/pets/wear', web(carter), { slot: 'tail', item: 'shop:hat' }), 400);
+await database('family_pets').update({ barrel: JSON.stringify([{ id: 'diamond_helmet', count: 1 }, { id: 'saddle', count: 1 }, { id: 'oak_planks', count: 2 }, { id: 'shop:ball', count: 1 }]) });
+ok(await call('POST', '/pets/wear', web(carter), { slot: 'back', item: 'saddle' }));
+ok(await call('POST', '/pets/wear', web(carter), { slot: 'head', item: 'diamond_helmet' }));
+assert.deepEqual((await me()).pet.outfit, { head: 'diamond_helmet', back: 'saddle' });
+assert.deepEqual((await me()).wearables.diamond_helmet, ['head', 'held']);
+no(await call('POST', '/pets/wear', web(carter), { slot: 'head', item: 'saddle' }), 400);
+ok(await call('POST', '/pets/wear', web(carter), { slot: 'head', item: 'oak_planks' }));
+ok(await call('POST', '/pets/wear', web(carter), { slot: 'back', item: null }));
+assert.deepEqual((await me()).pet.outfit, { head: 'oak_planks' });
+await database('family_pets').update({ barrel: JSON.stringify([{ id: 'shop:ball', count: 1 }]) });
+assert.deepEqual((await me()).pet.outfit, {}, 'gear taken out of the barrel comes off');
 ok(await call('POST', '/pets/care', web(carter), { action: 'play' }));
 
 // Server offline

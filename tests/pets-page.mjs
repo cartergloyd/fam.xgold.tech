@@ -13,8 +13,8 @@ const PALETTE=[{n:'oak_planks',c:'#aa8a55',h:1},{n:'bricks',c:'#9b5a4a',h:1},{n:
 function room(){const cells=[];for(let y=0;y<6;y++)for(let z=0;z<9;z++)for(let x=0;x<9;x++){let c=0;if(y===0)c=1;else if((x===0||z===0)&&y<=3)c=y===2&&(x===4||z===4)?3:2;else if(y===1){if(x===4&&z===4)c=4;else if(x>=5&&x<=6&&z===2)c=5;else if(x===2&&z===6)c=6;else if(x===7&&z===6)c=7;}cells.push(c);}return {palette:PALETTE,cells};}
 const rules={species:RULES.species,shop:shopFor('rabbit'),coinsPerDiamond:100,dailyCoins:10,adultAfterCareDays:7};
 const happy=()=>({status:'ok',serverOnline:true,rules,coins:240,home:{world:'world',x:0,y:64,z:0},away:null,room:room(),command:null,
- barrel:[{id:'carrot',count:12},{id:'diamond',count:3},{id:'shop:ball',count:1},{id:'shop:collar',count:1},{id:'shop:brush',count:1}],
- pet:{id:'p1',name:'Clover',species:'rabbit',personality:'curious',accessory:'collar',adult:true,careDays:9,stats:{hunger:62,hygiene:24,happiness:80,energy:90}}});
+ wearables:{'shop:collar':['neck']},barrel:[{id:'carrot',count:12},{id:'diamond',count:3},{id:'shop:ball',count:1},{id:'shop:collar',count:1},{id:'shop:brush',count:1}],
+ pet:{id:'p1',name:'Clover',species:'rabbit',personality:'curious',outfit:{neck:'collar'},wearing:{neck:'shop:collar'},wardrobe:[],adult:true,careDays:9,stats:{hunger:62,hygiene:24,happiness:80,energy:90}}});
 async function launch(){const s=await server(),browser=await chromium.launch();return {browser,origin:`http://127.0.0.1:${s.address().port}`,done:async()=>{await browser.close();s.close();}};}
 async function open(browser,origin,me,{signed=true,width=1440,scheme='light',calls=[],species}={}){
  const context=await browser.newContext({viewport:{width,height:900},colorScheme:scheme,reducedMotion:'reduce'});
@@ -64,7 +64,7 @@ test('every animal and its variants draw',async()=>{
   await page.evaluate(v=>{const c=document.createElement('canvas');c.id='zoo';c.style.cssText='position:fixed;inset:0;width:1200px;height:600px;z-index:99;background:#000';document.body.append(c);
    const tiles=document.createElement('canvas');tiles.width=1200;tiles.height=600;const t=tiles.getContext('2d');
    Object.entries(v).forEach(([species,variant],i)=>{const small=document.createElement('canvas');small.style.cssText='position:fixed;width:200px;height:300px';document.body.append(small);
-    window.petDraw.render(small,{room:{palette:[{n:'oak_planks',c:'#8a7350',h:1}],cells:Array.from({length:486},(_,j)=>{const x=j%9,z=Math.floor(j/9)%9;return j<81&&x>=3&&x<=5&&z>=3&&z<=5?1:0;})},turns:0,pet:{species,variant,accessory:'hat',scale:2.6,x:4.5,z:4.5,y:1,facing:0}});
+    window.petDraw.render(small,{room:{palette:[{n:'oak_planks',c:'#8a7350',h:1}],cells:Array.from({length:486},(_,j)=>{const x=j%9,z=Math.floor(j/9)%9;return j<81&&x>=3&&x<=5&&z>=3&&z<=5?1:0;})},turns:0,pet:{species,variant,outfit:{head:'hat'},scale:2.6,x:4.5,z:4.5,y:1,facing:0}});
     t.drawImage(small,(i%6)*200,Math.floor(i/6)*300,200,300);small.remove();});
    c.width=1200;c.height=600;c.getContext('2d').drawImage(tiles,0,0);},variants);
   if(process.env.PETS_SHOTS)await page.locator('#zoo').screenshot({path:`${process.env.PETS_SHOTS}/zoo.png`});
@@ -87,7 +87,7 @@ const spy=page=>page.evaluate(()=>{const render=window.petDraw.render;window.pet
 test('drag food, water, a brush and furniture from the inventory; buy and trade',async()=>{
  const {browser,origin,done}=await launch();
  try{
-  const {page,calls,errors}=await open(browser,origin,()=>{const s=happy();s.pet={...s.pet,friendship:10,trust:30,tricks:[],toDiscover:9,favorites:{},relations:[],collection:[],milestones:[]};s.barrel.push({id:'shop:lamp',count:1});return s;});
+  const {page,calls,errors}=await open(browser,origin,()=>{const s=happy();s.pet={...s.pet,friendship:10,trust:30,tricks:[],toDiscover:9,favorites:{},relations:[],collection:[],milestones:[]};s.barrel.push({id:'shop:lamp',count:1});s.wearables={'shop:collar':['neck']};s.pet.wearing={};return s;});
   await page.locator('#title',{hasText:'Clover.'}).waitFor();await spy(page);await page.waitForTimeout(200);
   await dragTo(page,'carrot','pet');
   await dragTo(page,'water','pet');
@@ -98,10 +98,9 @@ test('drag food, water, a brush and furniture from the inventory; buy and trade'
   const sent=()=>calls.map(c=>[c[0],c[1].food||c[1].action||c[1].item]);
   assert.deepEqual(sent(),[['/pets/feed','carrot'],['/pets/care','water'],['/pets/care','play'],['/pets/place','lamp'],['/pets/care','bathe']]);
   assert.deepEqual([calls[3][1].x,calls[3][1].z],[4,4]);
-  await page.locator('#shop .item',{hasText:'Carrot'}).click();await page.waitForTimeout(100);
+  await page.click('#tab-shop');await page.locator('#shop .item',{hasText:'Carrot'}).click();await page.waitForTimeout(100);
   await page.fill('#diamonds','2');await page.click('#trade button');await page.waitForTimeout(200);
   assert.deepEqual(sent().slice(5),[['/pets/buy','food:carrot'],['/pets/trade',undefined]]);
-  await page.locator('#tab-shop').press('ArrowRight');
   assert.deepEqual(errors,[]);
  }finally{await done();}
 });
@@ -113,7 +112,7 @@ test('without dragging: tap an item, then use it',async()=>{
   await page.click('#items [data-item="shop:collar"]');await page.locator('#use button',{hasText:'Put on or take off'}).click();await page.waitForTimeout(100);
   await page.click('#items [data-item="shop:brush"]');for(let i=0;i<4;i++){await page.locator('#use button',{hasText:'Scrub'}).click();await page.waitForTimeout(30);}await page.waitForTimeout(150);
   assert.deepEqual(calls.map(c=>c[0]),['/pets/feed','/pets/wear','/pets/care']);
-  await page.click('#tab-walk');await page.click('#walk');await page.locator('#walk-text',{hasText:'Strolling with Clover'}).waitFor();await shot(page,'walk');
+  await page.click('#tab-walk');await page.click('#walk');await page.locator('#message',{hasText:'Strolling with Clover'}).waitFor();await shot(page,'walk');
   assert.deepEqual(errors,[]);
  }finally{await done();}
 });
@@ -122,11 +121,11 @@ test('the room draws, fits every width in light and dark, and a runaway leaves i
  try{
   for(const [width,scheme,species] of [[375,'light','rabbit'],[768,'dark','cat'],[1440,'light','wolf'],[1440,'dark','fox'],[768,'light','parrot']]){
    const {page,errors,context}=await open(browser,origin,happy,{width,scheme,species});
-   await page.locator('#stats .meter').first().waitFor();await page.waitForTimeout(200);
+   await page.locator('#stats .meter').first().waitFor();await page.waitForTimeout(700);
    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'no sideways scroll at '+width);
    const colors=await page.evaluate(()=>{const c=document.getElementById('stage'),d=c.getContext('2d').getImageData(0,0,c.width,c.height).data,s=new Set();for(let i=0;i<d.length;i+=997*4)if(d[i+3])s.add(d[i]+','+d[i+1]+','+d[i+2]);return s.size;});
    assert.ok(colors>6,'the room is drawn');
-   for(const b of await page.locator('main button:visible').all())assert.ok((await b.boundingBox()).height>=43.5,'tap target');
+   for(const b of await page.locator('main button:visible, main nav a:visible, main select:visible').all())assert.ok((await b.boundingBox()).height>=43.5,'tap target');
    await shot(page,`${species}-${width}-${scheme}`);assert.deepEqual(errors,[]);await context.close();
   }
   {
@@ -175,11 +174,11 @@ test('personality, needs, tricks and memories fit a phone and a desktop',async()
    await page.click('#pet');await page.waitForTimeout(100);
    await page.click('#tab-tricks');await page.locator('#tricks .item',{hasText:'Spin'}).click();await page.waitForTimeout(100);await shot(page,'tricks-'+width);
    await page.click('#tab-shop');await shot(page,'shop-'+width);
-   await page.click('#tab-memories');assert.match(await page.locator('#memories').textContent(),/Not keen on dandelion.*Biscuit.*an acorn/s);
+   await page.click('#tab-memories');await page.locator('#memories').waitFor();assert.match(await page.locator('#memories').textContent(),/Not keen on dandelion.*Biscuit.*an acorn/s);
    assert.deepEqual(calls.map(c=>[c[0],c[1].action||c[1].trick]),[['/pets/care','pet'],['/pets/train','spin']]);
    assert.ok(calls[0][1].requestId);
    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'no sideways scroll at '+width);
-   for(const b of await page.locator('main button:visible').all())assert.ok((await b.boundingBox()).height>=43.5,'tap target');
+   for(const b of await page.locator('main button:visible, main nav a:visible, main select:visible').all())assert.ok((await b.boundingBox()).height>=43.5,'tap target');
    assert.deepEqual(v.errors,[]);await v.context.close();
   }
  }finally{await done();}
@@ -202,5 +201,45 @@ test('each animation changes how every animal is drawn',async()=>{
   if(process.env.PETS_SHOTS)await (await import('node:fs/promises')).writeFile(process.env.PETS_SHOTS+'/poses.png',Buffer.from(sheet.split(',')[1],'base64'));
   // Some animals have no part a pose would move, such as ears on a frog.
   assert.ok(same.length<12,same.join(', '));assert.deepEqual(errors,[]);
+ }finally{await done();}
+});
+test('the closet dresses the pet in real gear, bought looks and odd things, and help stays reachable',async()=>{
+ const {browser,origin,done}=await launch();
+ try{
+  for(const width of [375,1440]){
+   const {page,calls,errors,context}=await open(browser,origin,()=>{const s=happy();s.pet={...s.pet,friendship:5,trust:30,tricks:[],toDiscover:9,favorites:{},relations:[],collection:[],milestones:[],wardrobe:['saddle'],
+     outfit:{head:'diamond_helmet',body:'diamond_chestplate',feet:'leather_boots',back:'saddle',held:'apple',neck:'collar'},wearing:{head:'diamond_helmet',neck:'shop:collar'}};
+    s.barrel.push({id:'diamond_helmet',count:1},{id:'oak_planks',count:3});s.wearables={'diamond_helmet':['head','held'],'shop:collar':['neck'],'shop:saddle':['back'],oak_planks:['held','head'],carrot:['held','head'],diamond:['held','head']};return s;},{width});
+   await page.locator('#portrait').waitFor();await page.waitForTimeout(700);await shot(page,'dressed-'+width);
+   await page.click('#tab-closet');await page.locator('#closet select').first().waitFor();
+   await page.selectOption('#closet [data-slot="head"]','oak_planks');await page.waitForTimeout(150);
+   assert.deepEqual(calls.at(-1),['/pets/wear',{slot:'head',item:'oak_planks'}]);await shot(page,'closet-'+width);
+   await page.click('#tab-help');await page.getByText('Make room for a pet.').waitFor();assert.equal(await page.locator('#stage').isVisible(),false);
+   await page.click('#tab-games');await page.locator('#page-games').waitFor();assert.equal(await page.locator('a[href="/pets/2048/"]').first().isVisible(),true);
+   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'no sideways scroll at '+width);
+   assert.deepEqual(errors,[]);await context.close();
+  }
+ }finally{await done();}
+});
+test('every animal in armor, a saddle and a block hat',async()=>{
+ const {browser,origin,done}=await launch();
+ try{
+  const {page,errors}=await open(browser,origin,happy);await page.locator('#stats .meter').first().waitFor();
+  const sheets=await page.evaluate(async()=>{
+   const species=['rabbit','cat','wolf','fox','parrot','horse','frog','camel','llama','turtle','armadillo'];
+   const outfits={bare:{},armored:{head:'diamond_helmet',body:'iron_chestplate',legs:'golden_leggings',feet:'leather_boots',back:'saddle',held:'apple'},odd:{head:'oak_planks',body:'red_carpet',neck:'collar',held:'diamond'},special:{body:'diamond_horse_armor',head:'hat'}};
+   const out={};
+   for(const [label,outfit] of Object.entries(outfits)){
+    const sheet=document.createElement('canvas');sheet.width=1200;sheet.height=600;const t=sheet.getContext('2d');t.fillStyle='#dfe3e8';t.fillRect(0,0,1200,600);
+    const canvases=species.map(s=>{const c=document.createElement('canvas');c.style.cssText='position:fixed;left:0;top:0;width:200px;height:200px';document.body.append(c);return [s,c];});
+    for(let i=0;i<2;i++){canvases.forEach(([s,c])=>window.petDraw.portrait(c,{species:s,outfit:s==='wolf'&&label==='special'?{body:'wolf_armor'}:outfit}));await new Promise(r=>setTimeout(r,700));}
+    canvases.forEach(([,c],i)=>{t.drawImage(c,(i%6)*200,Math.floor(i/6)*300+40,200,200);c.remove();});
+    out[label]=sheet.toDataURL();
+   }
+   return out;
+  });
+  assert.equal(new Set(Object.values(sheets)).size,4);
+  if(process.env.PETS_SHOTS)for(const [k,v] of Object.entries(sheets))await (await import('node:fs/promises')).writeFile(`${process.env.PETS_SHOTS}/wear-${k}.png`,Buffer.from(v.split(',')[1],'base64'));
+  assert.deepEqual(errors,[]);
  }finally{await done();}
 });

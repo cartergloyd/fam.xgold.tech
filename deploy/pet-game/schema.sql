@@ -45,6 +45,10 @@ ALTER TABLE family_pets ADD COLUMN IF NOT EXISTS tricks jsonb;
 ALTER TABLE family_pets ADD COLUMN IF NOT EXISTS version integer NOT NULL DEFAULT 0;
 ALTER TABLE family_pet_commands DROP CONSTRAINT IF EXISTS family_pet_commands_type_check;
 ALTER TABLE family_pet_commands ADD CONSTRAINT family_pet_commands_type_check CHECK(type IN ('feed','deliver','trade','place'));
+-- What the pet has on, by slot, and the looks bought for it.
+ALTER TABLE family_pets ADD COLUMN IF NOT EXISTS outfit jsonb;
+ALTER TABLE family_pets ADD COLUMN IF NOT EXISTS wardrobe jsonb;
+UPDATE family_pets SET outfit=jsonb_build_object(CASE WHEN accessory='collar' THEN 'neck' ELSE 'head' END,'shop:'||accessory), accessory=NULL WHERE accessory IS NOT NULL;
 -- One barrel action at a time per pet, so coins and food can't be spent twice.
 CREATE UNIQUE INDEX IF NOT EXISTS family_pet_commands_pending ON family_pet_commands(pet_id) WHERE status='pending';
 ALTER TABLE family_pets OWNER TO fam;

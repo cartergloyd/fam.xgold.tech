@@ -89,7 +89,9 @@ recorded a trade. The plugin saves the world after each trade to narrow that win
 - `pets/index.html`, `page.css`, `page.js`, using `tokens.css` and the existing family sign-in.
 - The room is drawn on a 2D canvas in isometric view, with no 3D library. The plugin sends
   the 9x9 floor and five blocks of room as block names and map colors.
-- Blocks are flat-colored cubes (slabs half height). No Mojang textures.
+- Blocks, animals, items and armor use the Faithful 64x textures in `assets/faithful` (credit and licence there; https://faithfulpack.net). No Mojang files. Animal shapes are in `pets/models.js`.
+- Laid out like classic Neopets: a menu (My pet, Closet, Shops, Games, Training, Explore, Diary, Help) with the pet and its stats down the side.
+- Wearing: slots head, neck, body, legs, feet, back, held. Real items are worn while they are in the barrel; bought looks stay in the closet and are never real items. In game, horses, wolves, llamas, camels and foxes draw some of it themselves; the rest is an item display that follows the animal.
 - Pets are our own block-style drawings, drawn in depth order so they can walk behind things.
 - If the API is not installed, the page says pets are coming soon.
 
