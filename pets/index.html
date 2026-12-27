@@ -4,9 +4,9 @@
 <title>Family Pets</title>
 <meta name="description" content="Look after your pet on the family Minecraft server, from the browser.">
 <meta name="robots" content="noindex">
-<link rel="stylesheet" href="/tokens.css"><link rel="stylesheet" href="/family-account.css?v=3"><link rel="stylesheet" href="/pets/page.css?v=11">
+<link rel="stylesheet" href="/tokens.css"><link rel="stylesheet" href="/family-account.css?v=3"><link rel="stylesheet" href="/pets/page.css?v=12">
 <script src="/family-directory.js?v=3"></script><script src="/profile-match.js?v=1"></script><script src="/family-account.js?v=3"></script>
-<script src="/pets/faithful.js?v=1" defer></script><script src="/pets/models.js?v=1" defer></script><script src="/pets/blocks.js?v=1" defer></script><script src="/pets/draw.js?v=10" defer></script><script src="/pets/page.js?v=11" defer></script><script src="/pets/backdrop.js?v=1" type="module"></script>
+<script src="/pets/faithful.js?v=1" defer></script><script src="/pets/models.js?v=1" defer></script><script src="/pets/blocks.js?v=1" defer></script><script src="/pets/draw.js?v=11" defer></script><script src="/pets/page.js?v=12" defer></script><script src="/pets/backdrop.js?v=1" type="module"></script>
 </head><body class="app">
 <main>
 <header class="banner">
@@ -21,6 +21,7 @@
 <button type="button" id="menu-button" class="round" popovertarget="drop" aria-label="Menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" /></svg></button>
 </div>
 <div id="drop" class="drop" popover>
+<button type="button" class="round close" popovertarget="drop" popovertargetaction="hide" aria-label="Close menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg></button>
 <nav id="menu" class="menu" aria-label="Family Pets" hidden>
 <a id="tab-room" href="#room">My pet</a>
 <a id="tab-stats" href="#stats">Stats</a>
@@ -84,7 +85,7 @@
 </section>
 
 <section id="page-shop-page" class="page center" hidden>
-<h2 id="coins">0 coins.</h2>
+<h2 id="coins"></h2>
 <p id="earn"></p>
 <form id="trade" class="trade"><label for="diamonds">Diamonds to trade</label><input id="diamonds" type="number" inputmode="numeric" min="1" max="64" value="1" required><button class="button" type="submit">Trade</button></form>
 <p class="fine">Coins can’t be turned back into diamonds. Looks go to your closet; everything else arrives in your barrel.</p>

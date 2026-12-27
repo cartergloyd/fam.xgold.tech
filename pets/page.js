@@ -27,7 +27,19 @@
     if (!r.ok) throw Object.assign(Error(data.error || 'Family Pets is temporarily unavailable.'), { status: r.status, missing: r.status === 404 && !data.error });
     return data;
   }
-  function say(text, error = false) { $('message').textContent = text; $('message').classList.toggle('error', error); }
+  // An amount of money: the coin, then the number.
+  function money(amount) {
+    const out = node('span', undefined, 'money'), coin = node('img', undefined, 'coin');
+    coin.src = '/pets/coin.svg';
+    coin.alt = 'coins';
+    out.append(coin, ` ${amount}`);
+    return out;
+  }
+  function say(text, error = false, earned = 0) {
+    $('message').textContent = text;
+    if (earned) $('message').append(' +', money(earned));
+    $('message').classList.toggle('error', error);
+  }
 
   async function load() {
     clearTimeout(timer);
@@ -87,7 +99,7 @@
     $('gate-card').hidden = true;
     $('game').hidden = next.status === 'new';
     $('menu').hidden = next.status === 'new';
-    if (next.status === 'ok') $('purse').textContent = `${next.coins} coins`;
+    if (next.status === 'ok') $('purse').replaceChildren(money(next.coins));
     document.body.classList.toggle('playing', next.status === 'ok' && !next.away);
     route();
     const gone = next.status === 'ok' && !!next.away;
@@ -96,7 +108,7 @@
     if (next.status === 'new') return setup(next);
     if (next.status === 'waiting') return waiting(next);
     const { pet } = next;
-    $('title').textContent = pet.name + '.';
+    $('title').textContent = pet.name;
     // An older server sends no nature, behavior or bond; the page then shows what it always did.
     const kind = `${pet.adult ? '' : 'baby '}${next.rules.species[pet.species].label.toLowerCase()}`;
     const feeling = !state.away && pet.feeling ? `Feeling ${pet.feeling}.` : mood(pet);
@@ -197,7 +209,7 @@
     const item = rules.shop['food:' + species.favorite], buy = $('runaway-buy');
     buy.hidden = !item;
     if (item) {
-      buy.textContent = `Send ${food} to the barrel · ${item.price} coins`;
+      buy.replaceChildren(`Send ${food} to the barrel · `, money(item.price));
       buy.disabled = coins < item.price || !next.serverOnline || !home || next.command?.status === 'pending';
     }
     built = ''; // the inventory is rebuilt when they are back
@@ -428,7 +440,7 @@
 
   function shop(next) {
     const { rules, pet, barrel, coins } = next, waiting = next.command?.status === 'pending';
-    $('coins').textContent = `${coins} coins.`;
+    $('coins').replaceChildren(money(coins));
     $('earn').textContent = `Earn ${rules.dailyCoins} a day for looking after ${pet.name}. A diamond is worth ${rules.coinsPerDiamond}.`;
     $('trade').querySelector('button').disabled = waiting || !next.serverOnline || !next.home;
     $('shop').replaceChildren(...Object.entries(rules.shop).map(([id, item]) => {
@@ -438,7 +450,9 @@
       const card = node('button', undefined, 'item');
       card.type = 'button';
       card.append(window.petDraw.icon(item.material), node('small', wear ? 'look' : item.kind, 'eyebrow'), node('strong', item.label));
-      card.append(node('small', wear && owned ? (on ? 'Wearing. Tap to take off.' : 'In your closet. Tap to wear.') : `${item.price} coins${owned ? ' · in the barrel' : ''}`));
+      const price = node('small', wear && owned ? (on ? 'Wearing. Tap to take off.' : 'In your closet. Tap to wear.') : undefined);
+      if (!(wear && owned)) price.append(money(item.price), owned ? ' · in the barrel' : '');
+      card.append(price);
       if (wear && owned) card.addEventListener('click', () => toggleWear(mine));
       else {
         card.disabled = coins < item.price || (!wear && (waiting || !next.serverOnline || !next.home));
@@ -469,8 +483,7 @@
 
   // ---- The canvas -----------------------------------------------------------------------------
   function place() {
-    const middle = spots.filter(inView), from = middle.length ? middle : spots;
-    const home = from.length ? from[Math.floor(Math.random() * from.length)] : { x: 4, z: 4, y: 1 };
+    const home = spots.length ? spots[Math.floor(Math.random() * spots.length)] : { x: 4, z: 4, y: 1 };
     spot = { x: home.x + 0.5, z: home.z + 0.5, y: home.y };
     target = null;
   }
@@ -560,9 +573,7 @@
       const near = spots.filter(s => Math.abs(s.x + 0.5 - spot.x) + Math.abs(s.z + 0.5 - spot.z) === 1 && Math.abs(s.y - spot.y) <= 0.6);
       pause = 0.6 + Math.random() * 3;
       if (!near.length) return;
-      // It keeps to the middle of the room, which is what the zoomed view shows.
-      const seen = near.filter(inView), choice = seen.length ? seen : near;
-      const next = choice[Math.floor(Math.random() * choice.length)];
+      const next = near[Math.floor(Math.random() * near.length)];
       target = { x: next.x + 0.5, z: next.z + 0.5, y: next.y };
       facing = target.x > spot.x ? 3 : target.x < spot.x ? 1 : target.z > spot.z ? 0 : 2;
       return;
@@ -572,14 +583,13 @@
     spot = { x: spot.x + dx / left * step, z: spot.z + dz / left * step, y: target.y };
   }
 
-  const inView = s => Math.abs(s.x - s.z) <= 3 && Math.abs(s.x + s.z - 8) <= 3;
-  let last = 0, pan = { x: 0, y: 0 };
+  let last = 0;
   function frame(time) {
     requestAnimationFrame(frame);
     const dt = Math.min(0.1, (time - last) / 1000);
     if (dt < 1 / 40) return;
     last = time;
-    if (state?.status === 'waiting') { window.petDraw.render($('stage'), { room: state.room, turns, ceiling, pan, pet: null }); return; }
+    if (state?.status === 'waiting') { window.petDraw.render($('stage'), { room: state.room, turns, ceiling, pet: null }); return; }
     if (state?.status !== 'ok' || !spot || state.away) return;
     const { pet } = state, size = (pet.adult ? 1.7 : 1.2);
     const extras = [];
@@ -615,7 +625,7 @@
         target = null; // it stands still for its bath
       }
       const hop = pet.species === 'rabbit' && target && !calm.matches ? Math.abs(Math.sin(time / 110)) * 0.22 : look.hop;
-      scene = { room: state.room, turns, ceiling, pan, extras, pet: state.away ? null : { ...pet, scale: size, ...spot, y: spot.y + hop, facing: look.facing, anim: animation(doing, time) } };
+      scene = { room: state.room, turns, ceiling, extras, pet: state.away ? null : { ...pet, scale: size, ...spot, y: spot.y + hop, facing: look.facing, anim: animation(doing, time) } };
     }
     center = window.petDraw.render($('stage'), scene);
     if (!mode && center && pet.doing?.fx === 'sleep' && !state.away && !target) {
@@ -653,29 +663,14 @@
   $('ceiling').addEventListener('input', e => { ceiling = Number(e.target.value); localStorage.setItem('pets-ceiling', ceiling); });
   $('turn').addEventListener('click', () => { turns = (turns + 1) % 4; });
   const care = action => act('/pets/care', { action, requestId: crypto.randomUUID() }, r => {
-    say(r.message + (r.coins ? ` +${r.coins} coins` : ''));
+    say(r.message, false, r.coins);
     hearts = 40;
     react = { name: { water: 'eat', bathe: 'shake', play: 'bow', pet: 'love' }[action] || 'love', until: Date.now() + 3000 };
   });
   $('pet').addEventListener('click', () => care('pet'));
-  // The room is zoomed in: dragging it looks around.
-  let grab = null, panned = false;
-  $('stage').addEventListener('pointerdown', e => {
-    grab = { x: e.clientX - pan.x, y: e.clientY - pan.y, from: [e.clientX, e.clientY] };
-    panned = false;
-    $('stage').setPointerCapture(e.pointerId);
-  });
-  $('stage').addEventListener('pointermove', e => {
-    if (!grab || mode) return;
-    panned ||= Math.hypot(e.clientX - grab.from[0], e.clientY - grab.from[1]) > 6;
-    if (!panned) return;
-    const reach = $('stage').clientWidth * 0.7;
-    pan = { x: Math.max(-reach, Math.min(reach, e.clientX - grab.x)), y: Math.max(-reach, Math.min(reach, e.clientY - grab.y)) };
-  });
-  for (const done of ['pointerup', 'pointercancel']) $('stage').addEventListener(done, () => { grab = null; });
   // Tapping the floor picks the square for a piece of furniture.
   $('stage').addEventListener('click', e => {
-    if (panned || !picked || kindOf(picked) !== 'furniture' || mode) return;
+    if (!picked || kindOf(picked) !== 'furniture' || mode) return;
     const at = point(e.clientX, e.clientY), cell = window.petDraw.cellAt($('stage'), at.x, at.y);
     if (cell) { $('across').value = cell.x + 1; $('back').value = cell.z + 1; }
   });
@@ -692,7 +687,7 @@
     $('walk').disabled = true;
     built = ''; // the inventory rests during a walk
     $('walk-text').textContent = `Strolling with ${state.pet.name}…`;
-    say(`Strolling with ${state.pet.name}…` + (result.coins ? ` +${result.coins} coins` : ''));
+    say(`Strolling with ${state.pet.name}…`, false, result.coins);
   });
   $('trade').addEventListener('submit', e => {
     e.preventDefault();

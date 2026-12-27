@@ -89,7 +89,7 @@ test('drag food, water, a brush and furniture from the inventory; buy and trade'
  const {browser,origin,done}=await launch();
  try{
   const {page,calls,errors}=await open(browser,origin,()=>{const s=happy();s.pet={...s.pet,friendship:10,trust:30,tricks:[],toDiscover:9,favorites:{},relations:[],collection:[],milestones:[]};s.barrel.push({id:'shop:lamp',count:1});s.wearables={'shop:collar':['neck']};s.pet.wearing={};return s;});
-  await page.locator('#title',{hasText:'Clover.'}).waitFor();await spy(page);await page.waitForTimeout(200);
+  await page.locator('#title',{hasText:'Clover'}).waitFor();await spy(page);await page.waitForTimeout(200);
   await dragTo(page,'carrot','pet');
   await dragTo(page,'water','pet');
   await dragTo(page,'shop:ball','pet');

@@ -3,7 +3,7 @@
    models in models.js. */
 (() => {
   const SIZE = 9, LAYERS = 6; // the floor and five blocks of space
-  const VISIBLE = 8.5; // half-blocks across the screen; the whole floor would take 18
+  const VISIBLE = 17.5; // half-blocks across the screen; the floor's far corners are 18 apart
   const ROOT = '/assets/faithful/', PX = 1 / 16; // a model pixel, in blocks
   const have = { block: new Set(window.petFaithful?.block), item: new Set(window.petFaithful?.item) };
 
@@ -499,10 +499,9 @@
     const view = canvas.view = { turns };
     const list = blocks(scene.room).filter(b => b.y <= (scene.ceiling ?? LAYERS));
     const top = Math.max(2, ...list.map(b => b.y + 1));
-    // Zoomed in on the middle of the room: the outer blocks run off both sides. Dragging looks around.
-    const scale = Math.min(width / VISIBLE, height / 8); // a wide screen would otherwise zoom too far
-    const pan = scene.pan || { x: 0, y: 0 };
-    const ox = width / 2 + pan.x, oy = height * 0.66 - (SIZE / 2 - 1) * scale + pan.y;
+    // The whole floor, side to side, standing a little below the middle so there is sky above it.
+    const scale = Math.min(width / VISIBLE, height / 13); // a wide screen is limited by its height
+    const ox = width / 2, oy = height * 0.6 - (SIZE / 2 - 1) * scale;
     Object.assign(view, { ox, oy, scale });
 
     // A full opaque block hides the faces pressed against it.
