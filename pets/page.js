@@ -69,8 +69,8 @@
     state = null; built = '';
     $('title').textContent = 'Family Pets';
     $('lead').textContent = 'A pet that lives in your Minecraft world.';
-    $('game').hidden = $('setup').hidden = $('runaway').hidden = $('side').hidden = $('menu').hidden = $('purse').hidden = true;
-    document.querySelector('.shell').classList.add('alone');
+    $('game').hidden = $('setup').hidden = $('runaway').hidden = $('menu').hidden = $('hud').hidden = $('turn').hidden = $('care').hidden = $('room-notes').hidden = true;
+    document.body.classList.remove('playing');
     $('gate-card').hidden = false;
     $('gate-title').textContent = title;
     $('gate-text').textContent = text;
@@ -86,16 +86,13 @@
     if (next.status === 'unlinked') return gate('Link Minecraft first.', 'Add your Java or Bedrock account on the Minecraft page, under Join.', 'link');
     $('gate-card').hidden = true;
     $('game').hidden = next.status === 'new';
-    $('care').hidden = next.status !== 'ok';
     $('menu').hidden = next.status === 'new';
-    $('side').hidden = next.status !== 'ok' || !!next.away;
-    $('purse').hidden = next.status !== 'ok';
     if (next.status === 'ok') $('purse').textContent = `${next.coins} coins`;
-    document.querySelector('.shell').classList.toggle('alone', $('side').hidden);
+    document.body.classList.toggle('playing', next.status === 'ok' && !next.away);
     route();
     const gone = next.status === 'ok' && !!next.away;
     $('runaway').hidden = !gone;
-    if (gone) { $('game').hidden = $('menu').hidden = $('setup').hidden = true; return runaway(next); }
+    if (gone) { $('menu').hidden = $('setup').hidden = true; return runaway(next); }
     if (next.status === 'new') return setup(next);
     if (next.status === 'waiting') return waiting(next);
     const { pet } = next;
@@ -116,6 +113,7 @@
     $('habitat').textContent = pet.habitat ? `${next.rules.species[pet.species].label}s like ${pet.habitat}.` : '';
     $('stage').setAttribute('aria-label', `${pet.name} the ${pet.species} in ${next.room ? 'the room you built' : 'a patch of grass'}. ${mood(pet)}`);
     stats(pet);
+    glance(pet);
     notes(next);
     // Rebuild the lists only when what they show changes, so focus stays put between refreshes.
     const key = JSON.stringify([next.barrel, next.coins, next.command?.status, pet.outfit, pet.wardrobe, next.serverOnline, next.away, !!next.home]);
@@ -132,7 +130,7 @@
   }
 
   // ---- Pages, like a classic pet site: one at a time, picked from the menu ----------------------
-  const PAGES = ['room', 'closet', 'shop-page', 'games', 'training', 'explore', 'diary', 'help'];
+  const PAGES = ['room', 'stats', 'closet', 'shop-page', 'games', 'training', 'explore', 'diary', 'help'];
   function page() {
     const wanted = location.hash.slice(1);
     return state?.status === 'ok' && PAGES.includes(wanted) ? wanted : state?.status === 'waiting' && wanted === 'help' ? 'help' : 'room';
@@ -141,6 +139,11 @@
     const open = page();
     for (const name of PAGES.filter(n => n !== 'help')) $('page-' + name).hidden = name !== open;
     $('setup').hidden = state?.status !== 'new' && open !== 'help';
+    $('game').hidden = !state || state.status === 'new' || !!state.away || open === 'help';
+    // What lies over and under the room belongs to the room alone.
+    const room = open === 'room' && !state?.away, playing = room && state?.status === 'ok';
+    $('turn').hidden = !room || state?.status === 'new';
+    $('hud').hidden = $('care').hidden = $('room-notes').hidden = !playing;
     for (const link of $('menu').children) link.toggleAttribute('aria-current', false);
     const current = $('menu').querySelector(`[href="#${open}"]`);
     current?.setAttribute('aria-current', 'page');
@@ -215,6 +218,18 @@
     const s = pet.stats, rows = [['Food', s.hunger, 1], ['Water', s.thirst, 1], ['Clean', s.hygiene, 1], ['Happy', s.happiness, 1], ['Energy', s.energy, 1],
       ['Exercise', s.exercise, 1], ['Company', s.social, 1], ['Bond', pet.friendship], ['Trust', pet.trust]];
     return rows.filter(row => row[1] !== undefined);
+  }
+
+  // The needs worth a glance without opening the stats.
+  function glance(pet) {
+    const rows = meters(pet).filter(([label]) => ['Food', 'Water', 'Clean', 'Happy'].includes(label));
+    $('hud-stats').replaceChildren(...rows.flatMap(([label, value]) => {
+      const meter = node('span', undefined, value < 30 ? 'meter low' : 'meter'), fill = node('i');
+      fill.style.width = value + '%';
+      meter.append(fill);
+      meter.setAttribute('aria-label', `${value} of 100`);
+      return [node('span', label), meter];
+    }));
   }
 
   function stats(pet) {
@@ -332,7 +347,7 @@
       });
       return slot;
     }));
-    if (!items.length) $('items').append(node('p', 'Nothing in the barrel yet. Buy something below.', 'fine'));
+    if (!items.length) $('items').append(node('p', 'Nothing in the barrel yet. Visit the shops.', 'fine'));
     if (focused) $('items').querySelector(`[data-item="${CSS.escape(focused)}"]`)?.focus();
     chosen();
   }
@@ -343,7 +358,8 @@
     $('use').hidden = !kind;
     for (const label of $('use').querySelectorAll('.cell')) label.hidden = kind !== 'furniture';
     $('use').querySelector('button').textContent = { water: 'Give water', food: 'Feed', brush: 'Scrub', toy: 'Play', accessory: 'Put on or take off', furniture: 'Place' }[kind] || 'Use';
-    $('hint').textContent = !kind ? 'Drag something onto your pet or the floor. Or tap it first.'
+    $('hint').hidden = !kind;
+    $('hint').textContent = !kind ? ''
       : kind === 'furniture' ? 'Drag it onto the floor, or tap a square and press Place.'
       : kind === 'brush' ? `Drag the brush back and forth over ${state.pet.name}.` : `Drag it onto ${state.pet.name}.`;
   }
@@ -375,6 +391,8 @@
     if (!drag || !state?.pet) return;
     if (!drag.ghost) {
       if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 8) return;
+      // A sideways swipe scrolls the inventory; only an upward pull picks something up.
+      if (e.pointerType === 'touch' && Math.abs(e.clientX - drag.x) > Math.abs(e.clientY - drag.y)) { drag = null; return; }
       drag.ghost = node('div', undefined, 'ghost');
       drag.ghost.append(window.petDraw.icon(look(drag.id), 64));
       document.body.append(drag.ghost);
@@ -630,6 +648,8 @@
   // ---- Wiring ---------------------------------------------------------------------------------
   $('signin').addEventListener('click', () => window.familyAccount.show());
   $('ceiling').value = ceiling;
+  $('account').addEventListener('click', () => window.familyAccount.show());
+  $('drop').addEventListener('click', e => { if (e.target.closest('a, button')) $('drop').hidePopover(); });
   $('ceiling').addEventListener('input', e => { ceiling = Number(e.target.value); localStorage.setItem('pets-ceiling', ceiling); });
   $('turn').addEventListener('click', () => { turns = (turns + 1) % 4; });
   const care = action => act('/pets/care', { action, requestId: crypto.randomUUID() }, r => {
@@ -673,7 +693,6 @@
     built = ''; // the inventory rests during a walk
     $('walk-text').textContent = `Strolling with ${state.pet.name}…`;
     say(`Strolling with ${state.pet.name}…` + (result.coins ? ` +${result.coins} coins` : ''));
-    $('stage').scrollIntoView({ block: 'center', behavior: calm.matches ? 'auto' : 'smooth' });
   });
   $('trade').addEventListener('submit', e => {
     e.preventDefault();

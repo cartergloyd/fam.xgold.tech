@@ -4,18 +4,26 @@
 <title>Family Pets</title>
 <meta name="description" content="Look after your pet on the family Minecraft server, from the browser.">
 <meta name="robots" content="noindex">
-<link rel="stylesheet" href="/tokens.css"><link rel="stylesheet" href="/ribbon.css?v=6"><link rel="stylesheet" href="/family-account.css?v=3"><link rel="stylesheet" href="/pets/page.css?v=10">
-<script src="/family-directory.js?v=3"></script><script src="/profile-match.js?v=1"></script><script src="/family-account.js?v=3"></script><script src="/ribbon.js?v=7" defer></script>
-<script src="/pets/faithful.js?v=1" defer></script><script src="/pets/models.js?v=1" defer></script><script src="/pets/blocks.js?v=1" defer></script><script src="/pets/draw.js?v=9" defer></script><script src="/pets/page.js?v=10" defer></script><script src="/pets/backdrop.js?v=1" type="module"></script>
-</head><body>
-<family-ribbon></family-ribbon>
+<link rel="stylesheet" href="/tokens.css"><link rel="stylesheet" href="/family-account.css?v=3"><link rel="stylesheet" href="/pets/page.css?v=11">
+<script src="/family-directory.js?v=3"></script><script src="/profile-match.js?v=1"></script><script src="/family-account.js?v=3"></script>
+<script src="/pets/faithful.js?v=1" defer></script><script src="/pets/models.js?v=1" defer></script><script src="/pets/blocks.js?v=1" defer></script><script src="/pets/draw.js?v=10" defer></script><script src="/pets/page.js?v=11" defer></script><script src="/pets/backdrop.js?v=1" type="module"></script>
+</head><body class="app">
 <main>
 <header class="banner">
-<div><h1 id="title">Family Pets</h1><p id="lead">A pet that lives in your Minecraft world.</p></div>
-<p id="purse" class="purse" hidden></p>
+<h1 id="title">Family Pets</h1>
+<p id="lead">A pet that lives in your Minecraft world.</p>
 </header>
-<nav id="menu" class="menu" aria-label="Family Pets">
+
+<div class="middle">
+<a id="hud" class="hud" href="#stats" aria-label="Coins and how your pet is doing" hidden><strong id="purse"></strong><span id="hud-stats"></span></a>
+<div class="tools">
+<button type="button" id="turn" class="round" aria-label="Turn the room" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.6-5.9M18 2.5v4h-4" /></svg></button>
+<button type="button" id="menu-button" class="round" popovertarget="drop" aria-label="Menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" /></svg></button>
+</div>
+<div id="drop" class="drop" popover>
+<nav id="menu" class="menu" aria-label="Family Pets" hidden>
 <a id="tab-room" href="#room">My pet</a>
+<a id="tab-stats" href="#stats">Stats</a>
 <a id="tab-closet" href="#closet">Closet</a>
 <a id="tab-shop" href="#shop-page">Shops</a>
 <a id="tab-games" href="#games">Games</a>
@@ -24,8 +32,12 @@
 <a id="tab-memories" href="#diary">Diary</a>
 <a id="tab-help" href="#help">Help</a>
 </nav>
-<p id="message" role="status" aria-live="polite"></p>
+<label class="ceiling">Ceiling <input id="ceiling" type="range" min="1" max="5" step="1" value="5"></label>
+<div class="menu"><a href="/">Family home</a><button type="button" id="account">Account</button></div>
+<p class="fine">Textures from <a href="https://faithfulpack.net">Faithful 64x</a> (<a href="/assets/faithful/LICENSE.txt">licence</a>). Not affiliated with Mojang or Faithful.</p>
+</div>
 
+<div class="content">
 <section id="gate-card" class="card center" hidden>
 <h2 id="gate-title"></h2><p id="gate-text"></p>
 <button type="button" id="signin" class="button" hidden>Sign in</button>
@@ -46,36 +58,21 @@
 <p class="fine">The spot is rounded, so look around it. Opening your pet barrel in game gives the same hint.</p>
 </section>
 
-<div class="shell">
-<aside id="side" class="side" aria-label="Your pet" hidden>
-<canvas id="portrait" aria-hidden="true"></canvas>
-<h2 id="side-name"></h2>
-<p id="side-kind" class="fine"></p>
-<dl id="stats" class="stats"></dl>
-</aside>
-
-<div class="content">
 <div id="game" hidden>
 <section id="page-room" class="page" aria-label="My pet">
 <div class="stage-wrap">
 <canvas id="sky" aria-hidden="true"></canvas><i id="sky-veil" aria-hidden="true"></i>
 <canvas id="stage" role="img"></canvas>
 <p id="stage-note" class="stage-note" hidden></p>
-<button type="button" id="turn" class="round" aria-label="Turn the room"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.6-5.9M18 2.5v4h-4" /></svg></button>
 </div>
-<div class="doing"><p id="doing"></p><button type="button" id="pet" class="button secondary" hidden>Pet</button></div>
-<label class="ceiling">Ceiling <input id="ceiling" type="range" min="1" max="5" step="1" value="5"></label>
-<p id="barrel-line" class="fine"></p>
-<div id="care">
-<section class="inventory" aria-label="Inventory">
-<div id="items" class="slots"></div>
-<p id="hint" class="fine">Drag something onto your pet or the floor. Or tap it first.</p>
-<form id="use" class="trade" hidden>
-<label class="cell">Across <input id="across" type="number" inputmode="numeric" min="1" max="9" value="5"></label>
-<label class="cell">Back <input id="back" type="number" inputmode="numeric" min="1" max="9" value="5"></label>
-<button type="submit" class="button">Use</button>
-</form>
 </section>
+
+<section id="page-stats" class="page" aria-label="Your pet" hidden>
+<div class="side">
+<canvas id="portrait" aria-hidden="true"></canvas>
+<h2 id="side-name"></h2>
+<p id="side-kind" class="fine"></p>
+<dl id="stats" class="stats"></dl>
 </div>
 </section>
 
@@ -139,7 +136,25 @@
 </ul>
 </section>
 </div>
+
+<div class="below">
+<div id="room-notes" hidden>
+<p id="doing"></p>
+<button type="button" id="pet" class="button secondary" hidden>Pet</button>
+<p id="barrel-line"></p>
 </div>
-<footer class="fine">Textures from <a href="https://faithfulpack.net">Faithful 64x</a> (<a href="/assets/faithful/LICENSE.txt">licence</a>). Not affiliated with Mojang or Faithful.</footer>
+<p id="message" role="status" aria-live="polite"></p>
+</div>
+</div>
+
+<footer id="care" class="inventory" aria-label="Inventory" hidden>
+<p id="hint" class="fine" hidden></p>
+<form id="use" class="trade" hidden>
+<label class="cell">Across <input id="across" type="number" inputmode="numeric" min="1" max="9" value="5"></label>
+<label class="cell">Back <input id="back" type="number" inputmode="numeric" min="1" max="9" value="5"></label>
+<button type="submit" class="button">Use</button>
+</form>
+<div id="items" class="slots"></div>
+</footer>
 </main>
 </body></html>

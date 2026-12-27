@@ -500,7 +500,7 @@
     const list = blocks(scene.room).filter(b => b.y <= (scene.ceiling ?? LAYERS));
     const top = Math.max(2, ...list.map(b => b.y + 1));
     // Zoomed in on the middle of the room: the outer blocks run off both sides. Dragging looks around.
-    const scale = width / VISIBLE;
+    const scale = Math.min(width / VISIBLE, height / 8); // a wide screen would otherwise zoom too far
     const pan = scene.pan || { x: 0, y: 0 };
     const ox = width / 2 + pan.x, oy = height * 0.66 - (SIZE / 2 - 1) * scale + pan.y;
     Object.assign(view, { ox, oy, scale });
