@@ -87,10 +87,10 @@ function cleanBarrel(list) {
   return list.map(i => ({ id: i.id, count: i.count }));
 }
 function cleanRoom(room) {
-  if (!room || !Array.isArray(room.palette) || room.palette.length > 128 || !Array.isArray(room.cells) || room.cells.length !== ROOM_CELLS) return null;
+  if (!room || !Array.isArray(room.palette) || room.palette.length > ROOM_CELLS || !Array.isArray(room.cells) || room.cells.length !== ROOM_CELLS) return null;
   if (!room.cells.every(c => Number.isInteger(c) && c >= 0 && c <= room.palette.length)) return null;
-  if (!room.palette.every(p => p && /^[a-z0-9_]{1,64}$/.test(p.n) && /^#[0-9a-f]{6}$/.test(p.c) && p.h > 0 && p.h <= 1)) return null;
-  return { palette: room.palette.map(p => ({ n: p.n, c: p.c, h: p.h, s: p.s ? 1 : 0 })), cells: room.cells };
+  if (!room.palette.every(p => p && /^[a-z0-9_]{1,64}$/.test(p.n) && /^#[0-9a-f]{6}$/.test(p.c) && p.h > 0 && p.h <= 1 && /^[a-z0-9_=,]{0,300}$/.test(p.b || ''))) return null;
+  return { palette: room.palette.map(p => ({ n: p.n, c: p.c, h: p.h, s: p.s ? 1 : 0, b: p.b || '' })), cells: room.cells };
 }
 const has = (barrel, id) => barrel.some(i => i.id === id && i.count > 0);
 

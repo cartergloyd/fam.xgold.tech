@@ -3,6 +3,7 @@
    models in models.js. */
 (() => {
   const SIZE = 9, LAYERS = 6; // the floor and five blocks of space
+  const VISIBLE = 8.5; // half-blocks across the screen; the whole floor would take 18
   const ROOT = '/assets/faithful/', PX = 1 / 16; // a model pixel, in blocks
   const have = { block: new Set(window.petFaithful?.block), item: new Set(window.petFaithful?.item) };
 
@@ -134,9 +135,30 @@
     return out;
   }
 
+  // Maps the texture onto the face through its corners, so any turn or flip of the picture works.
+  function paintMapped(ctx, img, face, [p0, p1, p2, p3]) {
+    const src = face.uv.map(([u, v]) => [u * img.width, v * img.height]);
+    const [s0, s1, , s3] = src, ax = s1[0] - s0[0], ay = s1[1] - s0[1], bx = s3[0] - s0[0], by = s3[1] - s0[1];
+    const det = ax * by - bx * ay;
+    if (Math.abs(det) < 1e-6) return;
+    const xs = src.map(p => p[0]), ys = src.map(p => p[1]), x = Math.min(...xs), y = Math.min(...ys), w = Math.max(...xs) - x, h = Math.max(...ys) - y;
+    const cx = (p0[0] + p2[0]) / 2, cy = (p0[1] + p2[1]) / 2;
+    // A hair bigger than the face, which closes the seams between neighbours.
+    const [q0, q1, q3] = [p0, p1, p3].map(([px, py]) => { const d = Math.hypot(px - cx, py - cy) || 1; return [px + (px - cx) / d * 0.4, py + (py - cy) / d * 0.4]; });
+    const a = ((q1[0] - q0[0]) * by - (q3[0] - q0[0]) * ay) / det, c = ((q3[0] - q0[0]) * ax - (q1[0] - q0[0]) * bx) / det;
+    const b = ((q1[1] - q0[1]) * by - (q3[1] - q0[1]) * ay) / det, d = ((q3[1] - q0[1]) * ax - (q1[1] - q0[1]) * bx) / det;
+    ctx.save();
+    if (face.alpha) ctx.globalAlpha *= face.alpha;
+    ctx.transform(a, b, c, d, q0[0] - a * s0[0] - c * s0[1], q0[1] - b * s0[0] - d * s0[1]);
+    ctx.drawImage(img, x, y, w, h, x, y, w, h);
+    ctx.restore();
+  }
+
   function paintFace(ctx, face, scale, ox, oy) {
-    const [p0, p1, p2, p3] = face.corners.map(([x, y, z]) => [ox + (x - z) * scale, oy + (x + z) * scale / 2 - y * scale]);
+    const points = face.corners.map(([x, y, z]) => [ox + (x - z) * scale, oy + (x + z) * scale / 2 - y * scale]);
+    const [p0, p1, p2, p3] = points;
     const img = face.path && texture(face.path, face.tint, face.shade, face.square);
+    if (img && face.uv) { paintMapped(ctx, img, face, points); return; }
     if (!img) {
       ctx.beginPath();
       [p0, p1, p2, p3].forEach(([px, py], i) => i ? ctx.lineTo(px, py) : ctx.moveTo(px, py));
@@ -435,7 +457,7 @@
       if (!cell) return;
       const entry = room.palette[cell - 1], y = Math.floor(i / (SIZE * SIZE));
       count[y]++;
-      all.push({ x: i % SIZE, y, z: Math.floor(i / SIZE) % SIZE, h: entry.h, color: entry.c, small: !!entry.s, name: entry.n });
+      all.push({ x: i % SIZE, y, z: Math.floor(i / SIZE) % SIZE, h: entry.h, color: entry.c, small: !!entry.s, name: entry.n, state: entry.b });
     });
     const roof = count.findIndex((n, y) => y >= 3 && n > 40);
     return roof < 0 ? all : all.filter(b => b.y < roof);
@@ -477,32 +499,47 @@
     const view = canvas.view = { turns };
     const list = blocks(scene.room).filter(b => b.y <= (scene.ceiling ?? LAYERS));
     const top = Math.max(2, ...list.map(b => b.y + 1));
-    const scale = Math.min(width / (SIZE * 2 + 1), height / (SIZE + top + 1));
-    const ox = width / 2, oy = (height - (SIZE + top) * scale) / 2 + top * scale;
+    // Zoomed in on the middle of the room: the outer blocks run off both sides. Dragging looks around.
+    const scale = width / VISIBLE;
+    const pan = scene.pan || { x: 0, y: 0 };
+    const ox = width / 2 + pan.x, oy = height * 0.66 - (SIZE / 2 - 1) * scale + pan.y;
     Object.assign(view, { ox, oy, scale });
 
     // A full opaque block hides the faces pressed against it.
-    const solid = new Set(list.filter(b => !b.small && b.h === 1 && !/glass|leaves|ice|water/.test(b.name || '')).map(b => `${b.x},${b.y},${b.z}`));
+    const models = new Map(list.map(b => [b, b.name ? window.petBlocks?.get(b.name, b.state) : null]));
+    const key = (x, y, z) => `${x},${y},${z}`;
+    const solid = new Set(), wet = new Set();
+    for (const b of list) {
+      const model = models.get(b);
+      if (model ? model.full : !b.small && b.h === 1 && !/glass|leaves|ice|water/.test(b.name || '')) solid.add(key(b.x, b.y, b.z));
+      if (model?.faces.some(f => f.fluid) || b.name === 'water') wet.add(key(b.x, b.y, b.z));
+    }
+    const STEP = { up: [0, 1, 0], down: [0, -1, 0], north: [0, 0, -1], south: [0, 0, 1], east: [1, 0, 0], west: [-1, 0, 0] };
+    const about = ([x, y, z]) => { let a = x - mid, c = z - mid; for (let i = 0; i < turns; i++) [a, c] = [-c, a]; return [a + mid, y, c + mid]; };
     const floor = [], things = [];
     for (const b of list) {
-      const skin = b.name ? blockFaces(b.name) : null;
-      const inset = b.small && !skin?.cross ? 0.3 : 0;
-      const [x, y, z, w, h, d, c] = rotate([b.x + inset, b.y, b.z + inset, 1 - inset * 2, b.h, 1 - inset * 2, b.color], turns, mid, mid);
+      const model = models.get(b);
       // Walls on the two near sides are cut away so they never hide the pet.
-      const near = y >= 2 && (x + w > SIZE - 2 || z + d > SIZE - 2);
-      if (near) continue;
-      const item = { key: (x + w / 2) + (z + d / 2), y, alpha: /glass/.test(b.name || '') ? 0.55 : 1 };
-      if (skin?.cross) item.parts = [{ at: [x + w / 2, b.y, z + d / 2], size: 0.75, path: skin.cross, tint: skin.tint }];
-      else {
-        const cx = Math.floor(x), cz = Math.floor(z);
-        // Which grid cell is in front of each visible face, in the room's own (unturned) axes.
-        const hidden = corners => {
-          const n = normal(corners), axis = Math.abs(n[1]) > Math.abs(n[0]) && Math.abs(n[1]) > Math.abs(n[2]) ? 1 : Math.abs(n[0]) > Math.abs(n[2]) ? 0 : 2;
-          if (axis === 1) return b.h === 1 && solid.has(`${b.x},${b.y + 1},${b.z}`);
-          const [nx, , nz] = rotate([cx + 0.5 + (axis === 0 ? 1 : 0), 0, cz + 0.5 + (axis === 2 ? 1 : 0)], (4 - turns) % 4, mid, mid);
-          return !b.small && solid.has(`${Math.floor(nx)},${b.y},${Math.floor(nz)}`);
-        };
-        item.parts = boxFaces([x, y, z, w, h, d, c], skin, turns).filter(f => !hidden(f.corners));
+      const [mx, , mz] = about([b.x + 0.5, 0, b.z + 0.5]);
+      if (b.y >= 2 && solid.has(key(b.x, b.y, b.z)) && (mx > SIZE - 2 || mz > SIZE - 2)) continue;
+      const item = { key: mx + mz, y: b.y, alpha: 1 };
+      if (model) {
+        item.parts = [];
+        for (const face of model.faces) {
+          const step = face.cull && STEP[face.cull];
+          if (step) {
+            const next = key(b.x + step[0], b.y + step[1], b.z + step[2]);
+            if (solid.has(next) || (face.fluid && wet.has(next))) continue;
+          }
+          const corners = face.pts.map(([x, y, z]) => about([b.x + x, b.y + y, b.z + z]));
+          if (!seen(corners)) continue;
+          const shade = face.flat ? 0 : lit(corners);
+          item.parts.push({ corners, uv: face.uv, path: face.path, tint: face.tint, square: face.square, alpha: face.alpha, shade, fill: shadeHex(face.fill || b.color, FLAT[shade]) });
+        }
+      } else {
+        // Until the models load: a plain box wearing the nearest texture.
+        const inset = b.small ? 0.3 : 0;
+        item.parts = boxFaces(rotate([b.x + inset, b.y, b.z + inset, 1 - inset * 2, b.h, 1 - inset * 2, b.color], turns, mid, mid), b.name ? blockFaces(b.name) : null);
       }
       (b.y === 0 ? floor : things).push(item);
     }
@@ -584,6 +621,17 @@
       ctx.clearRect(0, 0, size, size);
       ctx.imageSmoothingEnabled = false;
       const flat = have.item.has(id) ? 'item/' + id : null, skin = !flat && blockFaces(id);
+      const model = !flat && !skin?.cross && window.petBlocks?.get(id, /fence|wall|pane|bars/.test(id) ? 'east=true,west=true,up=true' : '');
+      if (model) {
+        const items = [];
+        for (const face of model.faces) {
+          if (!seen(face.pts)) continue;
+          const shade = face.flat ? 0 : lit(face.pts);
+          items.push({ ...face, corners: face.pts, shade, fill: shadeHex(face.fill || '#b9b9be', FLAT[shade]) });
+        }
+        paintAll(ctx, items, size * 0.46, size / 2, size * 0.5);
+        return items.every(f => !f.path || texture(f.path, f.tint, f.shade, f.square));
+      }
       const path = flat || skin?.cross;
       if (path) { const img = texture(path, skin?.tint, 0, true); if (img) ctx.drawImage(img, size * 0.08, size * 0.08, size * 0.84, size * 0.84); return !!img; }
       if (skin) {
@@ -602,5 +650,5 @@
     return canvas;
   }
 
-  window.petDraw = { render, portrait, walkable, depth, find, cellAt, icon, blockFaces, onTexture: fn => { waiting.add(fn); } };
+  window.petDraw = { render, portrait, walkable, depth, find, cellAt, icon, blockFaces, onTexture: fn => { waiting.add(fn); window.petBlocks?.onLoad(fn); } };
 })();

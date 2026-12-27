@@ -89,7 +89,10 @@ recorded a trade. The plugin saves the world after each trade to narrow that win
 - `pets/index.html`, `page.css`, `page.js`, using `tokens.css` and the existing family sign-in.
 - The room is drawn on a 2D canvas in isometric view, with no 3D library. The plugin sends
   the 9x9 floor and five blocks of room as block names and map colors.
-- Blocks, animals, items and armor use the Faithful 64x textures in `assets/faithful` (credit and licence there; https://faithfulpack.net). No Mojang files. Animal shapes are in `pets/models.js`.
+- Blocks, animals, items and armor use the Faithful 64x textures in `assets/faithful` (credit and licence there; https://faithfulpack.net). Animal shapes are in `pets/models.js`.
+- Block shapes come from Minecraft 1.21.11's own blockstate and model files, packed into `assets/mcmodels.json` (Mojang's files, taken from the official client jar). `pets/blocks.js` turns them into faces, and builds the blocks the game draws from code (chests, beds, signs, banners, heads, shulker boxes, pots). Sign text and banner patterns are not sent, and copper golem statues are approximate.
+- The room is zoomed in; drag it to look around.
+- The sky behind it is smxrt's sky engine (`pets/sky.js`, weather code MIT from michaldyr, header in the file), fed by `pets/backdrop.js`. Weather is from Open-Meteo, only if the browser allows location, rounded to about 10 km.
 - Laid out like classic Neopets: a menu (My pet, Closet, Shops, Games, Training, Explore, Diary, Help) with the pet and its stats down the side.
 - Wearing: slots head, neck, body, legs, feet, back, held. Real items are worn while they are in the barrel; bought looks stay in the closet and are never real items. In game, horses, wolves, llamas, camels and foxes draw some of it themselves; the rest is an item display that follows the animal.
 - Pets are our own block-style drawings, drawn in depth order so they can walk behind things.

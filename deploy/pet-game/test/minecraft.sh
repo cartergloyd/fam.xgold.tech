@@ -69,6 +69,7 @@ cmd setblock 0 -61 0 minecraft:barrel
 cmd fill -4 -60 -4 4 -60 4 minecraft:oak_planks
 cmd fill -4 -59 -4 -4 -58 4 minecraft:bricks
 cmd setblock 2 -59 2 minecraft:red_carpet
+cmd setblock -4 -58 -4 minecraft:oak_log
 cmd item replace block 0 -61 0 container.0 with minecraft:carrot 4
 cmd item replace block 0 -61 0 container.1 with minecraft:diamond 3
 # Stands in for the player placing a renamed "!pet" barrel, which needs a real client.
@@ -76,6 +77,7 @@ curl -s -X POST "http://127.0.0.1:$port/family/pets/server/claim" -H 'X-Pets-Sec
 
 until_sql "the space is saved, with no pet yet" "SELECT x||','||y||','||z||' '||(species IS NULL) FROM family_pets" "0,-61,0 true"
 until_sql "the floor and five blocks of room arrive" "SELECT jsonb_array_length(room->'cells') FROM family_pets" "486"
+until_sql "each block arrives with its state" "SELECT bool_or(e->>'b' <> '')::text FROM family_pets, jsonb_array_elements(room->'palette') e" "true"
 until_sql "the barrel contents arrive" "SELECT string_agg(i->>'id'||':'||(i->>'count'),' ' ORDER BY i->>'id') FROM family_pets, jsonb_array_elements(barrel) i" "carrot:4 diamond:3"
 
 # A saddled horse is left alone until the saddle comes off; an unnamed animal is never adopted.

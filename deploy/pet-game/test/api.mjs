@@ -36,7 +36,8 @@ let state = await me();
 assert.equal(state.status, 'waiting'); assert.equal(state.home.x, 100);
 no(await call('POST', '/pets/feed', web(carter), { food: 'carrot' }), 404, /name-tagged/);
 const id = ok(await call('GET', '/pets/server/state', bot)).pets[0].id;
-ok(await call('POST', '/pets/server/room', bot, { pet: id, barrel, room: { palette: [{ n: 'oak_planks', c: '#aa8855', h: 1 }], cells: Array(486).fill(1) } }));
+ok(await call('POST', '/pets/server/room', bot, { pet: id, barrel, room: { palette: [{ n: 'oak_planks', c: '#aa8855', h: 1, b: 'axis=y' }], cells: Array(486).fill(1) } }));
+no(await call('POST', '/pets/server/room', bot, { pet: id, room: { palette: [{ n: 'oak_planks', c: '#aa8855', h: 1, b: '<x>' }], cells: Array(486).fill(1) } }), 400);
 no(await call('POST', '/pets/server/room', bot, { pet: id, barrel: [{ id: 'bad id', count: 1 }] }), 400);
 assert.equal((await me()).room.cells.length, 486);
 

@@ -825,10 +825,14 @@ public final class FamilyPets extends JavaPlugin implements Listener {
                     height = Math.round(height * 16) / 16.0;
                     Color color = block.getBlockData().getMapColor();
                     String hex = name.contains("glass") && color.asRGB() == 0 ? "#cfe8ff" : String.format("#%06x", color.asRGB());
-                    String key = name + height + small;
+                    // "minecraft:oak_fence[east=true]" → "east=true": which way it faces and what it joins.
+                    String data = block.getBlockData().getAsString();
+                    int open = data.indexOf('[');
+                    String state = open < 0 ? "" : data.substring(open + 1, data.length() - 1);
+                    String key = name + state + height + small;
                     Integer at = index.get(key);
                     if (at == null) {
-                        if (palette.size() >= 128) {
+                        if (palette.size() >= 486) {
                             cells.add(1);
                             continue;
                         }
@@ -837,6 +841,7 @@ public final class FamilyPets extends JavaPlugin implements Listener {
                         entry.addProperty("c", hex);
                         entry.addProperty("h", height);
                         entry.addProperty("s", small ? 1 : 0);
+                        entry.addProperty("b", state);
                         palette.add(entry);
                         at = palette.size();
                         index.put(key, at);

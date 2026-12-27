@@ -451,7 +451,8 @@
 
   // ---- The canvas -----------------------------------------------------------------------------
   function place() {
-    const home = spots.length ? spots[Math.floor(Math.random() * spots.length)] : { x: 4, z: 4, y: 1 };
+    const middle = spots.filter(inView), from = middle.length ? middle : spots;
+    const home = from.length ? from[Math.floor(Math.random() * from.length)] : { x: 4, z: 4, y: 1 };
     spot = { x: home.x + 0.5, z: home.z + 0.5, y: home.y };
     target = null;
   }
@@ -541,7 +542,9 @@
       const near = spots.filter(s => Math.abs(s.x + 0.5 - spot.x) + Math.abs(s.z + 0.5 - spot.z) === 1 && Math.abs(s.y - spot.y) <= 0.6);
       pause = 0.6 + Math.random() * 3;
       if (!near.length) return;
-      const next = near[Math.floor(Math.random() * near.length)];
+      // It keeps to the middle of the room, which is what the zoomed view shows.
+      const seen = near.filter(inView), choice = seen.length ? seen : near;
+      const next = choice[Math.floor(Math.random() * choice.length)];
       target = { x: next.x + 0.5, z: next.z + 0.5, y: next.y };
       facing = target.x > spot.x ? 3 : target.x < spot.x ? 1 : target.z > spot.z ? 0 : 2;
       return;
@@ -551,13 +554,14 @@
     spot = { x: spot.x + dx / left * step, z: spot.z + dz / left * step, y: target.y };
   }
 
-  let last = 0;
+  const inView = s => Math.abs(s.x - s.z) <= 3 && Math.abs(s.x + s.z - 8) <= 3;
+  let last = 0, pan = { x: 0, y: 0 };
   function frame(time) {
     requestAnimationFrame(frame);
     const dt = Math.min(0.1, (time - last) / 1000);
     if (dt < 1 / 40) return;
     last = time;
-    if (state?.status === 'waiting') { window.petDraw.render($('stage'), { room: state.room, turns, ceiling, pet: null }); return; }
+    if (state?.status === 'waiting') { window.petDraw.render($('stage'), { room: state.room, turns, ceiling, pan, pet: null }); return; }
     if (state?.status !== 'ok' || !spot || state.away) return;
     const { pet } = state, size = (pet.adult ? 1.7 : 1.2);
     const extras = [];
@@ -572,7 +576,7 @@
         const tree = (x === 1 || x === 7) && (Math.floor(z + offset) + x) % 5 === 0;
         cells.push(tree && y <= 2 ? 4 : tree && y === 3 ? 5 : 0);
       }
-      const room = { cells, palette: [{ n: 'dirt_path', c: '#b9975b', h: 1 }, { n: 'grass_block', c: '#6fae4a', h: 1 }, { n: 'grass_block', c: '#6fae4a', h: 1 }, { n: 'oak_log', c: '#7a5a35', h: 1, s: 1 }, { n: 'oak_leaves', c: '#3f7f34', h: 1 }] };
+      const room = { cells, palette: [{ n: 'dirt_path', c: '#b9975b', h: 1 }, { n: 'grass_block', c: '#6fae4a', h: 1 }, { n: 'grass_block', c: '#6fae4a', h: 1 }, { n: 'oak_log', c: '#7a5a35', h: 1, s: 1, b: 'axis=y' }, { n: 'oak_leaves', c: '#3f7f34', h: 1 }] };
       const hop = calm.matches ? 0 : Math.abs(Math.sin(time / 140)) * 0.18;
       scene = { room, turns: 0, pet: { ...pet, scale: size, x: 4.5, z: 5, y: 1 + hop, facing: 0, anim: { name: 'walk', t: calm.matches ? 0 : time / 1000 } } };
       if (progress >= 1) endMode(`${pet.name} had a great walk.`);
@@ -593,7 +597,7 @@
         target = null; // it stands still for its bath
       }
       const hop = pet.species === 'rabbit' && target && !calm.matches ? Math.abs(Math.sin(time / 110)) * 0.22 : look.hop;
-      scene = { room: state.room, turns, ceiling, extras, pet: state.away ? null : { ...pet, scale: size, ...spot, y: spot.y + hop, facing: look.facing, anim: animation(doing, time) } };
+      scene = { room: state.room, turns, ceiling, pan, extras, pet: state.away ? null : { ...pet, scale: size, ...spot, y: spot.y + hop, facing: look.facing, anim: animation(doing, time) } };
     }
     center = window.petDraw.render($('stage'), scene);
     if (!mode && center && pet.doing?.fx === 'sleep' && !state.away && !target) {
@@ -634,9 +638,24 @@
     react = { name: { water: 'eat', bathe: 'shake', play: 'bow', pet: 'love' }[action] || 'love', until: Date.now() + 3000 };
   });
   $('pet').addEventListener('click', () => care('pet'));
+  // The room is zoomed in: dragging it looks around.
+  let grab = null, panned = false;
+  $('stage').addEventListener('pointerdown', e => {
+    grab = { x: e.clientX - pan.x, y: e.clientY - pan.y, from: [e.clientX, e.clientY] };
+    panned = false;
+    $('stage').setPointerCapture(e.pointerId);
+  });
+  $('stage').addEventListener('pointermove', e => {
+    if (!grab || mode) return;
+    panned ||= Math.hypot(e.clientX - grab.from[0], e.clientY - grab.from[1]) > 6;
+    if (!panned) return;
+    const reach = $('stage').clientWidth * 0.7;
+    pan = { x: Math.max(-reach, Math.min(reach, e.clientX - grab.x)), y: Math.max(-reach, Math.min(reach, e.clientY - grab.y)) };
+  });
+  for (const done of ['pointerup', 'pointercancel']) $('stage').addEventListener(done, () => { grab = null; });
   // Tapping the floor picks the square for a piece of furniture.
   $('stage').addEventListener('click', e => {
-    if (!picked || kindOf(picked) !== 'furniture' || mode) return;
+    if (panned || !picked || kindOf(picked) !== 'furniture' || mode) return;
     const at = point(e.clientX, e.clientY), cell = window.petDraw.cellAt($('stage'), at.x, at.y);
     if (cell) { $('across').value = cell.x + 1; $('back').value = cell.z + 1; }
   });
