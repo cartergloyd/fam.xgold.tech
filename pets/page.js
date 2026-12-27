@@ -116,14 +116,13 @@
       ? `Your ${pet.nature.primary} ${kind}, with a ${pet.nature.secondary} streak. ${feeling}`
       : `Your ${pet.personality} ${kind}. ${mood(pet)}`;
     $('doing').textContent = pet.doing ? `${pet.name} ${pet.doing.line}.` : '';
-    $('pet').hidden = pet.friendship === undefined;
     $('side-name').textContent = pet.name;
     $('side-kind').textContent = `${next.rules.species[pet.species].label} · ${mood(pet)} · ${pet.careDays ?? 0} days cared for`;
     // Pages that need what only a newer server sends.
     for (const name of ['tricks', 'memories']) $('tab-' + name).hidden = !pet.tricks;
     if (pet.tricks) { tricks(pet); memories(pet); }
     $('habitat').textContent = pet.habitat ? `${next.rules.species[pet.species].label}s like ${pet.habitat}.` : '';
-    $('stage').setAttribute('aria-label', `${pet.name} the ${pet.species} in ${next.room ? 'the room you built' : 'a patch of grass'}. ${mood(pet)}`);
+    $('stage').setAttribute('aria-label', `${pet.name} the ${pet.species} in ${next.room ? 'the room you built' : 'a patch of grass'}. ${mood(pet)} Tap or press Enter to pet.`);
     stats(pet);
     glance(pet);
     notes(next);
@@ -138,7 +137,7 @@
       if (!first && command.message) { say(command.message, command.status === 'failed'); if (command.type === 'feed' && command.status === 'done') { hearts = 40; react = { name: 'eat', until: Date.now() + 4000 }; } }
       seenCommand = command.id;
     }
-    for (const id of ['walk', 'pet']) $(id).disabled = !!next.away || !!mode;
+    $('walk').disabled = !!next.away || !!mode;
   }
 
   // ---- Pages, like a classic pet site: one at a time, picked from the menu ----------------------
@@ -648,7 +647,7 @@
 
   function endMode(text) {
     mode = null; progress = 0; hearts = 40;
-    for (const id of ['walk', 'pet']) $(id).disabled = false;
+    $('walk').disabled = false;
     $('walk-text').textContent = 'A walk lifts their mood and takes some energy.';
     say(text);
     built = '';
@@ -667,13 +666,17 @@
     hearts = 40;
     react = { name: { water: 'eat', bathe: 'shake', play: 'bow', pet: 'love' }[action] || 'love', until: Date.now() + 3000 };
   });
-  $('pet').addEventListener('click', () => care('pet'));
-  // Tapping the floor picks the square for a piece of furniture.
+  // Tapping the pet strokes it. An older server has no friendship, and nothing to stroke for.
+  const stroke = () => { if (!mode && state?.status === 'ok' && !state.away && state.pet.friendship !== undefined) care('pet'); };
+  // With furniture picked, a tap on the floor chooses its square instead.
   $('stage').addEventListener('click', e => {
-    if (!picked || kindOf(picked) !== 'furniture' || mode) return;
-    const at = point(e.clientX, e.clientY), cell = window.petDraw.cellAt($('stage'), at.x, at.y);
-    if (cell) { $('across').value = cell.x + 1; $('back').value = cell.z + 1; }
+    const at = point(e.clientX, e.clientY);
+    if (picked && kindOf(picked) === 'furniture') {
+      const cell = !mode && window.petDraw.cellAt($('stage'), at.x, at.y);
+      if (cell) { $('across').value = cell.x + 1; $('back').value = cell.z + 1; }
+    } else if (onPet(at)) stroke();
   });
+  $('stage').addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); stroke(); } });
   $('use').addEventListener('submit', e => {
     e.preventDefault();
     if (picked) give(picked, { x: Number($('across').value) - 1, z: Number($('back').value) - 1 });

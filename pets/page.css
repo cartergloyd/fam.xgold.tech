@@ -124,7 +124,6 @@ main { position: fixed; inset: 0; display: flex; flex-direction: column; }
 .below p { margin: 0; }
 .below p:not(:empty) { display: inline-block; padding: var(--space-1) var(--space-3); border-radius: var(--radius-pill); }
 .below #message { min-height: 0; margin: var(--space-2) 0 0; }
-.below button { pointer-events: auto; background: var(--glass-bg-strong); }
 
 /* ---- The inventory, along the bottom ------------------------------------ */
 .inventory { flex: none; margin: 0; background: var(--bg-alt); text-align: center; padding: var(--space-2) 0 calc(env(safe-area-inset-bottom) + var(--space-2)); }

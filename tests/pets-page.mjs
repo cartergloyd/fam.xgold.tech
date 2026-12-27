@@ -150,7 +150,7 @@ test('an older server hides what it cannot answer',async()=>{
  const {browser,origin,done}=await launch();
  try{
   const v=await open(browser,origin,happy);await v.page.locator('#hud .meter').first().waitFor();
-  assert.equal(await v.page.locator('#pet').isVisible(),false);assert.equal(await v.page.locator('#tab-tricks').getAttribute('hidden'),'');assert.equal(await v.page.locator('#stats > div').count(),4);assert.deepEqual(v.errors,[]);
+  await v.page.locator('#stage').focus();await v.page.keyboard.press('Enter');await v.page.waitForTimeout(100);assert.deepEqual(v.calls,[],'nothing to pet on an older server');assert.equal(await v.page.locator('#tab-tricks').getAttribute('hidden'),'');assert.equal(await v.page.locator('#stats > div').count(),4);assert.deepEqual(v.errors,[]);
  }finally{await done();}
 });
 test('every kind of behavior acts out',async()=>{
@@ -172,7 +172,7 @@ test('personality, needs, tricks and memories fit a phone and a desktop',async()
    await page.locator('#hud .meter').first().waitFor();
    assert.match(await page.locator('#lead').textContent(),/shy rabbit, with a curious streak\. Feeling content\./);
    assert.equal(await page.locator('#stats > div').count(),9);
-   await page.click('#pet');await page.waitForTimeout(100);
+   await spy(page);await page.waitForTimeout(200);await page.locator('#stage').click({position:await page.evaluate(()=>window.lastPet)});await page.waitForTimeout(100);
    await go(page,'#tab-tricks');await page.locator('#tricks .item',{hasText:'Spin'}).click();await page.waitForTimeout(100);await shot(page,'tricks-'+width);
    await go(page,'#tab-shop');await shot(page,'shop-'+width);
    await go(page,'#tab-memories');await page.locator('#memories').waitFor();assert.match(await page.locator('#memories').textContent(),/Not keen on dandelion.*Biscuit.*an acorn/s);

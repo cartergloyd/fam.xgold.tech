@@ -4,9 +4,9 @@
 <title>Family Pets</title>
 <meta name="description" content="Look after your pet on the family Minecraft server, from the browser.">
 <meta name="robots" content="noindex">
-<link rel="stylesheet" href="/tokens.css"><link rel="stylesheet" href="/family-account.css?v=3"><link rel="stylesheet" href="/pets/page.css?v=12">
+<link rel="stylesheet" href="/tokens.css"><link rel="stylesheet" href="/family-account.css?v=3"><link rel="stylesheet" href="/pets/page.css?v=13">
 <script src="/family-directory.js?v=3"></script><script src="/profile-match.js?v=1"></script><script src="/family-account.js?v=3"></script>
-<script src="/pets/faithful.js?v=1" defer></script><script src="/pets/models.js?v=1" defer></script><script src="/pets/blocks.js?v=1" defer></script><script src="/pets/draw.js?v=11" defer></script><script src="/pets/page.js?v=12" defer></script><script src="/pets/backdrop.js?v=1" type="module"></script>
+<script src="/pets/faithful.js?v=1" defer></script><script src="/pets/models.js?v=1" defer></script><script src="/pets/blocks.js?v=1" defer></script><script src="/pets/draw.js?v=11" defer></script><script src="/pets/page.js?v=13" defer></script><script src="/pets/backdrop.js?v=1" type="module"></script>
 </head><body class="app">
 <main>
 <header class="banner">
@@ -63,7 +63,7 @@
 <section id="page-room" class="page" aria-label="My pet">
 <div class="stage-wrap">
 <canvas id="sky" aria-hidden="true"></canvas><i id="sky-veil" aria-hidden="true"></i>
-<canvas id="stage" role="img"></canvas>
+<canvas id="stage" role="button" tabindex="0"></canvas>
 <p id="stage-note" class="stage-note" hidden></p>
 </div>
 </section>
@@ -141,7 +141,6 @@
 <div class="below">
 <div id="room-notes" hidden>
 <p id="doing"></p>
-<button type="button" id="pet" class="button secondary" hidden>Pet</button>
 <p id="barrel-line"></p>
 </div>
 <p id="message" role="status" aria-live="polite"></p>
