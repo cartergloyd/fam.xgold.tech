@@ -286,7 +286,7 @@ window.petHorse = {
     const unit = size * UNITS * scale * Math.SQRT2; // CSS pixels to a model unit, in draw.js's isometric view
     const box = 6, middle = 1.4, elevation = 30;
     const image = shoot(pet, anim, { px: unit * ratio, size: box, middle, elevation, heading: -facing * Math.PI / 2 });
-    paste(ctx, image, x - box * unit / 2, y + middle * Math.cos(elevation * DEG) * unit - box * unit / 2, box * unit);
+    paste(ctx, image, x - box * unit / 2, y - middle * Math.cos(elevation * DEG) * unit - box * unit / 2, box * unit);
   },
   /** On its own, filling a canvas: three-quarter view facing the viewer's left. */
   portrait(canvas, pet, anim) {

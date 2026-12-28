@@ -130,7 +130,7 @@
     const key = JSON.stringify([next.barrel, next.coins, next.command?.status, pet.outfit, pet.wardrobe, next.serverOnline, next.away, !!next.home]);
     if (key !== built) { built = key; inventory(next); shop(next); closet(next); }
     pictures();
-    spots = window.petDraw.walkable(next.room);
+    spots = roomy(window.petDraw.walkable(next.room), pet.species);
     if (!spot || !spots.some(s => s.x + 0.5 === spot.x && s.z + 0.5 === spot.z) && !target) place();
     const command = next.command;
     if (command && command.id !== seenCommand && command.status !== 'pending') {
@@ -481,6 +481,14 @@
   }
 
   // ---- The canvas -----------------------------------------------------------------------------
+  // Where the pet is on screen is the page's own business, not where the animal is in Minecraft. A horse
+  // is bigger than a square, so it keeps to squares with level, open floor all round.
+  function roomy(all, species) {
+    if (species !== 'horse') return all;
+    const at = new Set(all.map(s => `${s.x},${s.z},${s.y}`));
+    const open = all.filter(s => [-1, 0, 1].every(dx => [-1, 0, 1].every(dz => at.has(`${s.x + dx},${s.z + dz},${s.y}`))));
+    return open.length ? open : all;
+  }
   function place() {
     const home = spots.length ? spots[Math.floor(Math.random() * spots.length)] : { x: 4, z: 4, y: 1 };
     spot = { x: home.x + 0.5, z: home.z + 0.5, y: home.y };

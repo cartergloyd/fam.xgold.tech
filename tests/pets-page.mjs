@@ -254,7 +254,12 @@ test('the horse is rendered in 3D: every action and outfit draws, and without We
    const painted=()=>{const d=c.getContext('2d').getImageData(0,0,c.width,c.height).data;let n=0;for(let i=3;i<d.length;i+=4)if(d[i]>200)n++;return n;};
    const outfits=[{},{back:'saddle',body:'iron_horse_armor',neck:'collar',head:'hat'},{body:'red_carpet',head:'bow',held:'carrot',feet:'diamond_boots'},{head:'pumpkin',legs:'iron_leggings'}];
    return ['idle','walk','run','sit','sleep','eat','drink','dig','thump','groom','alert','look','call','love','bow','hop','shake'].map((name,i)=>{window.petDraw.portrait(c,{species:'horse',variant:'black:white_dots',outfit:outfits[i%4]},{name,t:1.2});return painted();});});
-  assert.ok(drawn.every(n=>n>500),String(drawn));assert.deepEqual(errors,[]);
+  assert.ok(drawn.every(n=>n>500),String(drawn));
+  // In the room its hooves land on the point it is given.
+  const feet=await page.evaluate(()=>{const c=document.createElement('canvas');c.width=c.height=400;const x=c.getContext('2d');
+   window.petHorse.draw(x,{species:'horse',variant:'black:none',outfit:{}},{name:'idle',t:0},{x:200,y:300,scale:40,ratio:1,facing:0,size:1.7});
+   const d=x.getImageData(0,0,400,400).data;for(let row=399;row>=0;row--)for(let col=0;col<400;col++)if(d[(row*400+col)*4+3]>200)return row;});
+  assert.ok(Math.abs(feet-300)<40,`hooves at ${feet}`);assert.deepEqual(errors,[]);
   const plain=await browser.newContext();await plain.addInitScript(()=>{const get=HTMLCanvasElement.prototype.getContext;HTMLCanvasElement.prototype.getContext=function(type,...rest){return /webgl/.test(type)?null:get.call(this,type,...rest);};});
   const old=await plain.newPage();await old.goto(origin+'/pets/horses/');await old.waitForTimeout(800);
   assert.equal(await old.evaluate(()=>!!window.petHorse),false);
