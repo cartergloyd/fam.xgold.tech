@@ -29,13 +29,14 @@
     const key = `${path}|${tint || ''}|${shade}`;
     let out = cooked.get(key);
     if (out) return out;
-    const img = image(path);
-    if (!img) return null;
+    const layers = path.split('+').map(image);
+    if (layers.includes(null)) return null;
+    const img = layers[0];
     out = document.createElement('canvas');
     out.width = img.width;
     out.height = square ? Math.min(img.width, img.height) : img.height;
     const ctx = out.getContext('2d');
-    ctx.drawImage(img, 0, 0);
+    for (const layer of layers) ctx.drawImage(layer, 0, 0, img.width, img.height);
     if (tint) { ctx.globalCompositeOperation = 'multiply'; ctx.fillStyle = tint; ctx.fillRect(0, 0, out.width, out.height); }
     if (shade) { ctx.globalCompositeOperation = 'source-atop'; ctx.fillStyle = `rgba(0,0,0,${shade})`; ctx.fillRect(0, 0, out.width, out.height); }
     if (tint) { ctx.globalCompositeOperation = 'destination-in'; ctx.drawImage(img, 0, 0); }
@@ -238,7 +239,11 @@
    * less motion, leaving a still pose.
    */
   function animate(species, model, anim) {
-    const { name = 'idle', t = 0 } = anim || {}, moving = t > 0, m = measure(model);
+    let { name = 'idle', t = 0 } = anim || {};
+    if (species === 'horse') return horsePose(name, t);
+    // Other animals gallop as they walk, and drink as they eat.
+    name = { run: 'walk', drink: 'eat' }[name] || name;
+    const moving = t > 0, m = measure(model);
     const wave = (speed, phase = 0) => moving ? Math.sin(t * speed + phase) : 0;
     const pose = {};
     const part = n => pose[n] ||= { move: [0, 0, 0], rot: [0, 0, 0], scale: [1, 1, 1] };
@@ -312,6 +317,86 @@
     if (species === 'parrot' && ['walk', 'hop', 'call', 'love', 'shake'].includes(name)) {
       const flap = 25 + 45 * Math.abs(wave(16));
       tip('wing_l', 0, 0, flap); tip('wing_r', 0, 0, -flap);
+    }
+    return pose;
+  }
+
+  // ---- Horses move like horses ------------------------------------------------------------------
+  const MARKINGS = { white: 'white', whitefield: 'whitefield', white_dots: 'whitedots', black_dots: 'blackdots' };
+  function horsePose(name, t) {
+    const moving = t > 0, wave = (speed, phase = 0) => moving ? Math.sin(t * speed + phase) : 0;
+    const pose = {};
+    const part = n => pose[n] ||= { move: [0, 0, 0], rot: [0, 0, 0], scale: [1, 1, 1] };
+    const tip = (n, x = 0, y = 0, z = 0) => { const p = part(n); p.rot = [p.rot[0] + x, p.rot[1] + y, p.rot[2] + z]; };
+    const whole = (move, rot = [0, 0, 0], pivot = [0, 0, 0]) => { pose.all = { move, rot, pivot, scale: [1, 1, 1] }; };
+    const HEAD = ['head', 'ear_l', 'ear_r'], LEGS = ['leg_fl', 'leg_fr', 'leg_bl', 'leg_br'];
+    // The head part is the whole neck: tipping it lowers the muzzle, shifting it reaches the ground.
+    const neck = (x = 0, y = 0, z = 0, down = 0, forward = 0) => HEAD.forEach(n => { tip(n, x, y, z); const m = part(n).move; m[1] -= down; m[2] += forward; });
+    const ears = s => ['ear_l', 'ear_r'].forEach(n => { part(n).move[1] += (s - 1) * 1.6; });
+    const lieDown = () => {
+      whole([0, -8.5, 0]);
+      LEGS.forEach(n => { const p = part(n); p.scale = [1, 0.25, 1]; p.move = [0, 8.5, /_f/.test(n) ? 2.5 : -1]; });
+    };
+    part('body').scale = [1, 1 + 0.02 * wave(2), 1];
+    tip('tail', 0, 14 * wave(1.7));
+    if (moving && t % 4.3 < 0.2) ears(0.7);
+
+    if (name === 'walk') { // four beats: each hoof on its own
+      [['leg_bl', 0], ['leg_fl', 0.5], ['leg_br', 1], ['leg_fr', 1.5]].forEach(([n, phase]) => tip(n, 26 * (moving ? Math.sin(t * 7 + phase * Math.PI) : n.endsWith('l') ? 0.8 : -0.8)));
+      neck(6 + 5 * wave(14));
+    } else if (name === 'run') { // gallop: hind pair drives, fore pair reaches, the body rocks
+      const g = moving ? t * 11 : 1;
+      tip('leg_bl', 45 * Math.sin(g)); tip('leg_br', 45 * Math.sin(g + 0.6));
+      tip('leg_fl', 45 * Math.sin(g + Math.PI)); tip('leg_fr', 45 * Math.sin(g + Math.PI + 0.6));
+      whole([0, 2 * Math.abs(Math.sin(g)), 0], [6 * Math.cos(g), 0, 0], [0, 16, 0]);
+      neck(14 - 8 * Math.cos(g));
+      tip('tail', 45, 10 * wave(11));
+    } else if (name === 'sit') { // a horse rests lying down, head up
+      lieDown(); neck(-6 + 2 * wave(1.3));
+    } else if (name === 'sleep') {
+      lieDown(); neck(52, 24, 0, 5, 1); ears(0.6);
+      part('body').scale = [1, 1 + 0.05 * wave(1.3), 1];
+    } else if (name === 'eat') { // grazing, with a chew
+      neck(78 + 7 * Math.abs(wave(8)), 8 * wave(1.1), 0, 9, 2);
+      tip('leg_fr', 10); tip('leg_fl', -8);
+    } else if (name === 'drink') { // head down and still, swallowing
+      neck(84 + 2 * wave(3), 0, 0, 10, 2); ears(1.15);
+      tip('leg_fl', -6); tip('leg_fr', -6);
+    } else if (name === 'dig') { // pawing the ground
+      tip('leg_fl', -38 + 30 * wave(9)); neck(38, -8, 0, 3);
+    } else if (name === 'thump') { // a stamp
+      const lifted = !moving || t % 1.1 < 0.55;
+      tip('leg_fr', lifted ? -48 : 0); neck(lifted ? -6 : 10); ears(0.7);
+    } else if (name === 'groom') { // nibbling its own flank
+      neck(34 + 6 * wave(10), 78, 0, 3); tip('tail', 10, 20 * wave(6));
+    } else if (name === 'alert') {
+      neck(-16, 0, 0, -1); ears(1.4); tip('tail', 25);
+    } else if (name === 'look') {
+      neck(-4, moving ? 48 * Math.sin(t * 1.4) : 40); tip('leg_bl', 10);
+    } else if (name === 'call') { // a neigh with a toss of the head
+      neck(-30 - 10 * wave(13), 6 * wave(9)); part('body').scale = [1, 1 + 0.08 * Math.max(0, wave(9)), 1];
+      tip('tail', 30, 20 * wave(12));
+    } else if (name === 'love') { // a nuzzle
+      neck(24 + 6 * wave(4), 14 * wave(3), moving ? 14 * Math.sin(t * 4) : 14, 1, 2);
+      tip('tail', 20, 26 * wave(9));
+    } else if (name === 'bow') { // at play: rears up on its hind legs
+      const up = moving ? 26 + 12 * Math.sin(t * 3) : 32;
+      whole([0, 0, 0], [-up, 0, 0], [0, 4, -9]);
+      ['leg_bl', 'leg_br'].forEach(n => tip(n, up));
+      tip('leg_fl', -55 + 25 * wave(9)); tip('leg_fr', -55 - 25 * wave(9));
+      neck(14); tip('tail', 30);
+    } else if (name === 'hop') { // a jump
+      const j = moving ? (t * 1.6) % Math.PI : Math.PI / 3;
+      whole([0, 7 * Math.sin(j), 0], [-16 * Math.cos(j), 0, 0], [0, 14, 0]);
+      tip('leg_fl', -60); tip('leg_fr', -60); tip('leg_bl', 38); tip('leg_br', 38);
+      neck(10); tip('tail', 40);
+    } else if (name === 'shake') { // drying off
+      const s = moving ? Math.sin(t * 34) : 1;
+      whole([0, 0, 0], [0, 0, 7 * s], [0, 16, 0]);
+      neck(20, 0, -14 * s); tip('tail', 15, 40 * s);
+    } else { // idle: a slow nod, and now and then a hind hoof rested
+      neck(3 * wave(1.5));
+      if (moving && t % 9 > 6) tip('leg_bl', 16);
     }
     return pose;
   }
@@ -390,8 +475,9 @@
   /** Every face and picture of one animal. place(point in model pixels) puts it in the room. */
   function animal(species, variant, outfit, anim, place) {
     const models = window.petModels, model = models[species] || models.rabbit;
-    const key = String(variant || '').split(':')[0];
-    const skin = 'entity/' + (model.variants?.[key] || model.texture);
+    const [key, style] = String(variant || '').split(':');
+    const marks = species === 'horse' && MARKINGS[style];
+    const skin = 'entity/' + (model.variants?.[key] || model.texture) + (marks ? '+entity/horse/horse_markings_' + marks : '');
     const pose = animate(species, model, anim), worn = dress(species, model, outfit), out = [];
     // Resting rotation, then the animation on the part, then on the whole animal.
     const posed = part => {
@@ -568,7 +654,7 @@
   }
 
   /** The animal on its own, filling a canvas: the sidebar picture and the closet. */
-  function portrait(canvas, pet) {
+  function portrait(canvas, pet, anim) {
     const ratio = Math.min(2, window.devicePixelRatio || 1), width = canvas.clientWidth, height = canvas.clientHeight;
     if (!width) return;
     canvas.width = Math.round(width * ratio);
@@ -577,11 +663,13 @@
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
     ctx.imageSmoothingEnabled = false;
     // Three-quarter view, facing the viewer's left.
-    const items = animal(pet.species, pet.variant, pet.outfit, { name: 'idle', t: 0 }, p => p.map(v => v * PX));
-    const points = items.flatMap(i => i.at ? [[i.at[0], i.at[1] + i.size * 1.4, i.at[2]], i.at] : i.corners).map(([x, y, z]) => [x - z, (x + z) / 2 - y]);
+    const posed = a => animal(pet.species, pet.variant, pet.outfit, a, p => p.map(v => v * PX));
+    // Framed on the animal standing still (with room to move when it is animated), so it doesn't jump about.
+    const still = posed({ name: 'idle', t: 0 }), items = anim ? posed(anim) : still, fill = anim ? 0.62 : 0.86;
+    const points = still.flatMap(i => i.at ? [[i.at[0], i.at[1] + i.size * 1.4, i.at[2]], i.at] : i.corners).map(([x, y, z]) => [x - z, (x + z) / 2 - y]);
     const xs = points.map(p => p[0]), ys = points.map(p => p[1]);
     const [minX, maxX, minY, maxY] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
-    const scale = Math.min(width * 0.86 / (maxX - minX), height * 0.86 / (maxY - minY));
+    const scale = Math.min(width * fill / (maxX - minX), height * fill / (maxY - minY));
     paintAll(ctx, items, scale, width / 2 - (minX + maxX) / 2 * scale, height / 2 - (minY + maxY) / 2 * scale);
   }
 

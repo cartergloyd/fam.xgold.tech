@@ -557,7 +557,7 @@
     const t = calm.matches ? 0 : time / 1000;
     if (suds) return { name: 'shake', t };
     if (react && react.until > Date.now()) return { name: react.name, t };
-    if (target) return { name: 'walk', t };
+    if (target) return { name: doing?.move === 'run' ? 'run' : 'walk', t };
     if (!doing) return { name: 'idle', t };
     const byName = { ears_up: 'alert', startle: 'alert', stretch: 'bow', play_bow: 'bow', 'trick:stay': 'sit' }[doing.id];
     const byFx = { dig: 'dig', nibble: 'eat', groom: 'groom', thump: 'thump', sound: 'call', mimic: 'call', turn: 'look', hearts: 'love', hop: 'hop' }[doing.fx];
@@ -664,7 +664,7 @@
   const care = action => act('/pets/care', { action, requestId: crypto.randomUUID() }, r => {
     say(r.message, false, r.coins);
     hearts = 40;
-    react = { name: { water: 'eat', bathe: 'shake', play: 'bow', pet: 'love' }[action] || 'love', until: Date.now() + 3000 };
+    react = { name: { water: 'drink', bathe: 'shake', play: 'bow', pet: 'love' }[action] || 'love', until: Date.now() + 3000 };
   });
   // Tapping the pet strokes it. An older server has no friendship, and nothing to stroke for.
   const stroke = () => { if (!mode && state?.status === 'ok' && !state.away && state.pet.friendship !== undefined) care('pet'); };

@@ -184,7 +184,7 @@ test('personality, needs, tricks and memories fit a phone and a desktop',async()
   }
  }finally{await done();}
 });
-const POSES=['idle','walk','sit','sleep','eat','dig','groom','thump','alert','look','call','love','bow','hop','shake'];
+const POSES=['idle','walk','run','drink','sit','sleep','eat','dig','groom','thump','alert','look','call','love','bow','hop','shake'];
 test('each animation changes how every animal is drawn',async()=>{
  const {browser,origin,done}=await launch();
  try{
