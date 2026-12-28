@@ -633,7 +633,8 @@
     if (pet?.species === 'horse' && window.petHorse) {
       const [px, , pz] = rotate([pet.x, 0, pet.z], turns, mid, mid);
       const at = { x: ox + (px - pz) * scale, y: oy + (px + pz) * scale / 2 - pet.y * scale, scale, ratio, facing: ((pet.facing || 0) + turns) % 4, size: pet.scale || 1 };
-      things.push({ draw: () => window.petHorse.draw(ctx, pet, pet.anim, at), key: px + pz + 0.01, y: Math.floor(pet.y), alpha: 1 });
+      // Its spot on the page isn't its real one, so no block is allowed to cut through it.
+      things.push({ draw: () => window.petHorse.draw(ctx, pet, pet.anim, at), over: 1, key: px + pz + 0.01, y: Math.floor(pet.y), alpha: 1 });
     } else if (pet) {
       const size = (pet.scale || 1) * PX;
       const [px, , pz] = rotate([pet.x, 0, pet.z], turns, mid, mid);
@@ -644,10 +645,10 @@
     for (const extra of scene.extras || []) {
       const [x, y, z, w, h, d, name] = extra;
       const skin = name[0] === '#' ? null : blockFaces(name);
-      things.push({ parts: boxFaces([x, y, z, w, h, d, name[0] === '#' ? name : '#b9b9be'], skin), key: x + w / 2 + z + d / 2 + 0.02, y, alpha: 0.9 });
+      things.push({ over: pet?.species === 'horse' ? 1 : 0, parts: boxFaces([x, y, z, w, h, d, name[0] === '#' ? name : '#b9b9be'], skin), key: x + w / 2 + z + d / 2 + 0.02, y, alpha: 0.9 });
     }
 
-    const order = (a, b) => a.key - b.key || a.y - b.y;
+    const order = (a, b) => (a.over || 0) - (b.over || 0) || a.key - b.key || a.y - b.y;
     for (const item of [...floor.sort(order), ...things.sort(order)]) {
       ctx.globalAlpha = item.alpha;
       if (item.draw) item.draw(); else paintAll(ctx, item.parts, scale, ox, oy);

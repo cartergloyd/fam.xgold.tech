@@ -266,3 +266,15 @@ test('the horse is rendered in 3D: every action and outfit draws, and without We
   assert.ok(await old.evaluate(()=>{const c=document.querySelector('#horses canvas');return c.getContext('2d').getImageData(0,0,c.width,c.height).data.some((v,i)=>i%4===3&&v>0);}));
  }finally{await done();}
 });
+test('turning the room leaves the horse about where it was on screen',async()=>{
+ const {browser,origin,done}=await launch();
+ try{
+  const {page,errors}=await open(browser,origin,()=>{const s=happy();s.pet={...s.pet,species:'horse',variant:'chestnut:white',outfit:{}};return s;},{width:390});
+  await page.locator('#hud .meter').first().waitFor();await page.waitForFunction(()=>window.petHorse);
+  await page.evaluate(()=>{const draw=window.petHorse.draw;window.petHorse.draw=(ctx,pet,anim,at)=>{window.at=at;return draw(ctx,pet,anim,at);};});
+  const seen=[];
+  for(let i=0;i<5;i++){await page.waitForTimeout(200);seen.push(await page.evaluate(()=>window.at));await shot(page,'turn'+i);await page.click('#turn');}
+  for(const [i,a] of seen.entries())if(i)assert.ok(Math.hypot(a.x-seen[i-1].x,a.y-seen[i-1].y)<a.scale*3,JSON.stringify(seen));
+  assert.deepEqual(errors,[]);
+ }finally{await done();}
+});
