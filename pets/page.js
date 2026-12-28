@@ -130,7 +130,7 @@
     const key = JSON.stringify([next.barrel, next.coins, next.command?.status, pet.outfit, pet.wardrobe, next.serverOnline, next.away, !!next.home]);
     if (key !== built) { built = key; inventory(next); shop(next); closet(next); }
     pictures();
-    spots = roomy(window.petDraw.walkable(next.room), next.room, pet.species);
+    spots = window.petDraw.walkable(next.room);
     if (!spot || !spots.some(s => s.x + 0.5 === spot.x && s.z + 0.5 === spot.z) && !target) place();
     const command = next.command;
     if (command && command.id !== seenCommand && command.status !== 'pending') {
@@ -481,27 +481,6 @@
   }
 
   // ---- The canvas -----------------------------------------------------------------------------
-  // Where the pet is on screen is the page's own business, not where the animal is in Minecraft. A horse
-  // is bigger than a square, so it keeps to the squares with the most level, empty floor around them.
-  function roomy(all, room, species) {
-    if (species !== 'horse') return all;
-    const level = new Set(all.map(s => `${s.x},${s.z},${s.y}`));
-    const things = window.petDraw.find(room, b => b.y > 0 && b.h > 0.2); // fences and flowers count too
-    const crowd = s => [-1, 0, 1].flatMap(dx => [-1, 0, 1].map(dz => [s.x + dx, s.z + dz]))
-      .filter(([x, z]) => !level.has(`${x},${z},${s.y}`) || things.some(t => t.x === x && t.z === z && t.y > s.y && t.y <= s.y + 3)).length;
-    const scored = all.map(s => [crowd(s), s]), least = Math.min(...scored.map(([n]) => n));
-    return scored.filter(([n]) => n === least).map(([, s]) => s);
-  }
-  // Turning the room leaves a horse where it was on screen, or on the nearest open square to there.
-  function turnRoom() {
-    turns = (turns + 1) % 4;
-    if (state?.pet?.species !== 'horse' || !spot || !spots.length) return;
-    const x = 4.5 + (spot.z - 4.5), z = 4.5 - (spot.x - 4.5);
-    const off = s => Math.hypot(s.x + 0.5 - x, s.z + 0.5 - z);
-    spot = middleOf([...spots].sort((a, b) => off(a) - off(b))[0]);
-    target = null;
-    facing = (facing + 3) % 4;
-  }
   function place() {
     const home = spots.length ? spots[Math.floor(Math.random() * spots.length)] : { x: 4, z: 4, y: 1 };
     spot = { x: home.x + 0.5, z: home.z + 0.5, y: home.y };
@@ -681,7 +660,7 @@
   $('account').addEventListener('click', () => window.familyAccount.show());
   $('drop').addEventListener('click', e => { if (e.target.closest('a, button')) $('drop').hidePopover(); });
   $('ceiling').addEventListener('input', e => { ceiling = Number(e.target.value); localStorage.setItem('pets-ceiling', ceiling); });
-  $('turn').addEventListener('click', turnRoom);
+  $('turn').addEventListener('click', () => { turns = (turns + 1) % 4; });
   const care = action => act('/pets/care', { action, requestId: crypto.randomUUID() }, r => {
     say(r.message, false, r.coins);
     hearts = 40;

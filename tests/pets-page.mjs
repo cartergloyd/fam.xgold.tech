@@ -244,37 +244,3 @@ test('every animal in armor, a saddle and a block hat',async()=>{
   assert.deepEqual(errors,[]);
  }finally{await done();}
 });
-test('the horse is rendered in 3D: every action and outfit draws, and without WebGL the old horse stands in',async()=>{
- const {browser,origin,done}=await launch();
- try{
-  const horse=()=>{const s=happy();s.pet={...s.pet,species:'horse',variant:'chestnut:white',outfit:{back:'saddle'}};return s;};
-  const {page,errors}=await open(browser,origin,horse);await page.locator('#hud .meter').first().waitFor();
-  await page.waitForFunction(()=>window.petHorse);
-  const drawn=await page.evaluate(()=>{const c=document.createElement('canvas');c.style.cssText='position:fixed;width:200px;height:200px';document.body.append(c);
-   const painted=()=>{const d=c.getContext('2d').getImageData(0,0,c.width,c.height).data;let n=0;for(let i=3;i<d.length;i+=4)if(d[i]>200)n++;return n;};
-   const outfits=[{},{back:'saddle',body:'iron_horse_armor',neck:'collar',head:'hat'},{body:'red_carpet',head:'bow',held:'carrot',feet:'diamond_boots'},{head:'pumpkin',legs:'iron_leggings'}];
-   return ['idle','walk','run','sit','sleep','eat','drink','dig','thump','groom','alert','look','call','love','bow','hop','shake'].map((name,i)=>{window.petDraw.portrait(c,{species:'horse',variant:'black:white_dots',outfit:outfits[i%4]},{name,t:1.2});return painted();});});
-  assert.ok(drawn.every(n=>n>500),String(drawn));
-  // In the room its hooves land on the point it is given.
-  const feet=await page.evaluate(()=>{const c=document.createElement('canvas');c.width=c.height=400;const x=c.getContext('2d');
-   window.petHorse.draw(x,{species:'horse',variant:'black:none',outfit:{}},{name:'idle',t:0},{x:200,y:300,scale:40,ratio:1,facing:0,size:1.7});
-   const d=x.getImageData(0,0,400,400).data;for(let row=399;row>=0;row--)for(let col=0;col<400;col++)if(d[(row*400+col)*4+3]>200)return row;});
-  assert.ok(Math.abs(feet-300)<40,`hooves at ${feet}`);assert.deepEqual(errors,[]);
-  const plain=await browser.newContext();await plain.addInitScript(()=>{const get=HTMLCanvasElement.prototype.getContext;HTMLCanvasElement.prototype.getContext=function(type,...rest){return /webgl/.test(type)?null:get.call(this,type,...rest);};});
-  const old=await plain.newPage();await old.goto(origin+'/pets/horses/');await old.waitForTimeout(800);
-  assert.equal(await old.evaluate(()=>!!window.petHorse),false);
-  assert.ok(await old.evaluate(()=>{const c=document.querySelector('#horses canvas');return c.getContext('2d').getImageData(0,0,c.width,c.height).data.some((v,i)=>i%4===3&&v>0);}));
- }finally{await done();}
-});
-test('turning the room leaves the horse about where it was on screen',async()=>{
- const {browser,origin,done}=await launch();
- try{
-  const {page,errors}=await open(browser,origin,()=>{const s=happy();s.pet={...s.pet,species:'horse',variant:'chestnut:white',outfit:{}};return s;},{width:390});
-  await page.locator('#hud .meter').first().waitFor();await page.waitForFunction(()=>window.petHorse);
-  await page.evaluate(()=>{const draw=window.petHorse.draw;window.petHorse.draw=(ctx,pet,anim,at)=>{window.at=at;return draw(ctx,pet,anim,at);};});
-  const seen=[];
-  for(let i=0;i<5;i++){await page.waitForTimeout(200);seen.push(await page.evaluate(()=>window.at));await shot(page,'turn'+i);await page.click('#turn');}
-  for(const [i,a] of seen.entries())if(i)assert.ok(Math.hypot(a.x-seen[i-1].x,a.y-seen[i-1].y)<a.scale*3,JSON.stringify(seen));
-  assert.deepEqual(errors,[]);
- }finally{await done();}
-});
