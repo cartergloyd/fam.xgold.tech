@@ -590,7 +590,9 @@
     last = time;
     if (state?.status === 'waiting') { window.petDraw.render($('stage'), { room: state.room, turns, ceiling, pet: null }); return; }
     if (state?.status !== 'ok' || !spot || state.away) return;
-    const { pet } = state, size = (pet.adult ? 1.7 : 1.2);
+    const { pet } = state;
+    // Small animals are enlarged so they can be seen; the big ones keep their Minecraft size.
+    const size = (pet.adult ? 1.7 : 1.2) / (['horse', 'camel', 'llama'].includes(pet.species) ? 1.7 : 1);
     const extras = [];
     let scene;
     if (mode === 'walk') {
