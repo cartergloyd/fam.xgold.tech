@@ -244,3 +244,20 @@ test('every animal in armor, a saddle and a block hat',async()=>{
   assert.deepEqual(errors,[]);
  }finally{await done();}
 });
+test('the horse is rendered in 3D: every action and outfit draws, and without WebGL the old horse stands in',async()=>{
+ const {browser,origin,done}=await launch();
+ try{
+  const horse=()=>{const s=happy();s.pet={...s.pet,species:'horse',variant:'chestnut:white',outfit:{back:'saddle'}};return s;};
+  const {page,errors}=await open(browser,origin,horse);await page.locator('#hud .meter').first().waitFor();
+  await page.waitForFunction(()=>window.petHorse);
+  const drawn=await page.evaluate(()=>{const c=document.createElement('canvas');c.style.cssText='position:fixed;width:200px;height:200px';document.body.append(c);
+   const painted=()=>{const d=c.getContext('2d').getImageData(0,0,c.width,c.height).data;let n=0;for(let i=3;i<d.length;i+=4)if(d[i]>200)n++;return n;};
+   const outfits=[{},{back:'saddle',body:'iron_horse_armor',neck:'collar',head:'hat'},{body:'red_carpet',head:'bow',held:'carrot',feet:'diamond_boots'},{head:'pumpkin',legs:'iron_leggings'}];
+   return ['idle','walk','run','sit','sleep','eat','drink','dig','thump','groom','alert','look','call','love','bow','hop','shake'].map((name,i)=>{window.petDraw.portrait(c,{species:'horse',variant:'black:white_dots',outfit:outfits[i%4]},{name,t:1.2});return painted();});});
+  assert.ok(drawn.every(n=>n>500),String(drawn));assert.deepEqual(errors,[]);
+  const plain=await browser.newContext();await plain.addInitScript(()=>{const get=HTMLCanvasElement.prototype.getContext;HTMLCanvasElement.prototype.getContext=function(type,...rest){return /webgl/.test(type)?null:get.call(this,type,...rest);};});
+  const old=await plain.newPage();await old.goto(origin+'/pets/horses/');await old.waitForTimeout(800);
+  assert.equal(await old.evaluate(()=>!!window.petHorse),false);
+  assert.ok(await old.evaluate(()=>{const c=document.querySelector('#horses canvas');return c.getContext('2d').getImageData(0,0,c.width,c.height).data.some((v,i)=>i%4===3&&v>0);}));
+ }finally{await done();}
+});

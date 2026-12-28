@@ -1,6 +1,6 @@
 /* Draws the pet's room and the pet in isometric view on a 2D canvas, textured with Faithful 64x
    (assets/faithful). The room arrives as a 9×7×9 grid from the FamilyPets plugin; animals are the
-   models in models.js. */
+   models in models.js, except the horse, which horse3d/ renders in 3D when the browser can. */
 (() => {
   const SIZE = 9, LAYERS = 6; // the floor and five blocks of space
   const VISIBLE = 17.5; // half-blocks across the screen; the floor's far corners are 18 apart
@@ -630,7 +630,11 @@
     }
 
     const pet = scene.pet;
-    if (pet) {
+    if (pet?.species === 'horse' && window.petHorse) {
+      const [px, , pz] = rotate([pet.x, 0, pet.z], turns, mid, mid);
+      const at = { x: ox + (px - pz) * scale, y: oy + (px + pz) * scale / 2 - pet.y * scale, scale, ratio, facing: ((pet.facing || 0) + turns) % 4, size: pet.scale || 1 };
+      things.push({ draw: () => window.petHorse.draw(ctx, pet, pet.anim, at), key: px + pz + 0.01, y: Math.floor(pet.y), alpha: 1 });
+    } else if (pet) {
       const size = (pet.scale || 1) * PX;
       const [px, , pz] = rotate([pet.x, 0, pet.z], turns, mid, mid);
       const facing = ((pet.facing || 0) + turns) % 4;
@@ -646,7 +650,7 @@
     const order = (a, b) => a.key - b.key || a.y - b.y;
     for (const item of [...floor.sort(order), ...things.sort(order)]) {
       ctx.globalAlpha = item.alpha;
-      paintAll(ctx, item.parts, scale, ox, oy);
+      if (item.draw) item.draw(); else paintAll(ctx, item.parts, scale, ox, oy);
     }
     ctx.globalAlpha = 1;
     const [sx, , sz] = pet ? rotate([pet.x, 0, pet.z], turns, mid, mid) : [mid, 0, mid];
@@ -655,6 +659,7 @@
 
   /** The animal on its own, filling a canvas: the sidebar picture and the closet. */
   function portrait(canvas, pet, anim) {
+    if (pet.species === 'horse' && window.petHorse) return window.petHorse.portrait(canvas, pet, anim);
     const ratio = Math.min(2, window.devicePixelRatio || 1), width = canvas.clientWidth, height = canvas.clientHeight;
     if (!width) return;
     canvas.width = Math.round(width * ratio);
@@ -737,5 +742,5 @@
     return canvas;
   }
 
-  window.petDraw = { render, portrait, walkable, depth, find, cellAt, icon, blockFaces, onTexture: fn => { waiting.add(fn); window.petBlocks?.onLoad(fn); } };
+  window.petDraw = { render, portrait, walkable, depth, find, cellAt, icon, blockFaces, onTexture: fn => { waiting.add(fn); window.petBlocks?.onLoad(fn); }, refresh: () => { for (const fn of waiting) fn(); } };
 })();
